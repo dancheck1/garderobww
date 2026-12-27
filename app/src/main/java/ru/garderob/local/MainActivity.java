@@ -1,0 +1,138 @@
+package ru.garderob.local;
+
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.MediaStore;
+import android.view.View;
+import android.webkit.*;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.Arrays;
+
+public final class MainActivity extends Activity {
+    private static final String ORIGIN = "https://app.garderob.local/";
+    private static final int PICK = 1, CAPTURE = 2, EXPORT = 3;
+    private WebView web;
+    private ValueCallback<Uri[]> chooser;
+    private String pending;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.rgb(250,249,245));
+        root.setFitsSystemWindows(true);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        getWindow().setStatusBarColor(Color.rgb(250,249,245));
+        getWindow().setNavigationBarColor(Color.WHITE);
+        web = new WebView(this);
+        root.addView(web, new FrameLayout.LayoutParams(-1,-1));
+        setContentView(root);
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setBlockNetworkLoads(true);
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
+                return true;
+            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView w, WebResourceRequest r) {
+                String url = r.getUrl().toString();
+                if (url.startsWith(ORIGIN)) {
+                    String path = url.substring(ORIGIN.length());
+                    if (path.matches("[A-Za-z0-9_-]+\\.(html|js|css|woff2|txt)")) {
+                        String type = path.endsWith(".js") ? "application/javascript" :
+                                path.endsWith(".css") ? "text/css" :
+                                path.endsWith(".woff2") ? "font/woff2" :
+                                path.endsWith(".html") ? "text/html" : "text/plain";
+                        try {
+                            return new WebResourceResponse(type, type.startsWith("font") ? null : "UTF-8",
+                                    getAssets().open(path));
+                        } catch (IOException ignored) { }
+                    }
+                }
+                return new WebResourceResponse("text/plain","UTF-8",null);
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (chooser != null) chooser.onReceiveValue(null);
+                chooser = cb;
+                try {
+                    if (params.isCaptureEnabled()) {
+                        Intent photo = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                        photo.putExtra(MediaStore.EXTRA_OUTPUT, CameraFile.PHOTO);
+                        photo.setClipData(ClipData.newRawUri("photo", CameraFile.PHOTO));
+                        photo.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                        startActivityForResult(photo, CAPTURE);
+                    } else {
+                        boolean restore = Arrays.toString(params.getAcceptTypes()).contains("json");
+                        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        pick.addCategory(Intent.CATEGORY_OPENABLE);
+                        pick.setType(restore ? "*/*" : "image/*");
+                        startActivityForResult(pick, PICK);
+                    }
+                } catch (RuntimeException e) {
+                    chooser.onReceiveValue(null);
+                    chooser = null;
+                    message("Не удалось открыть камеру или файлы");
+                }
+                return true;
+            }
+        });
+        web.addJavascriptInterface(new Backup(), "Android");
+        web.loadUrl(ORIGIN+"index.html");
+    }
+
+    private void message(String text) {
+        runOnUiThread(() -> Toast.makeText(this,text,Toast.LENGTH_LONG).show());
+    }
+    public final class Backup {
+        @JavascriptInterface public void exportJson(String json) {
+            runOnUiThread(() -> {
+                if (pending != null) return;
+                pending = json;
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                i.setType("application/json");
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.putExtra(Intent.EXTRA_TITLE,"garderob-"+LocalDate.now()+".json");
+                try { startActivityForResult(i,EXPORT); }
+                catch (RuntimeException e) { pending = null; message("Не удалось открыть файлы"); }
+            });
+        }
+    }
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request,result,data);
+        Uri uri = request == CAPTURE ? CameraFile.PHOTO : data == null ? null : data.getData();
+        if (request == EXPORT) {
+            String json = pending;
+            pending = null;
+            if (result != RESULT_OK || uri == null || json == null) return;
+            new Thread(() -> {
+                try (Writer out = new OutputStreamWriter(
+                        getContentResolver().openOutputStream(uri,"wt"),StandardCharsets.UTF_8)) {
+                    out.write(json);
+                } catch (Exception e) { message("Ошибка записи копии"); return; }
+                message("Копия сохранена");
+            }).start();
+        } else if (chooser != null) {
+            boolean ok = result == RESULT_OK && uri != null && "content".equals(uri.getScheme());
+            chooser.onReceiveValue(ok ? new Uri[]{uri} : null);
+            chooser = null;
+        }
+    }
+    @Override public void onBackPressed() {
+        web.evaluateJavascript("window.goBack && window.goBack()", handled -> {
+            if (!"true".equals(handled)) finish();
+        });
+    }
+}
