@@ -12,6 +12,7 @@ function pictures(state, callback) {
   for (const i of state.items) {
     callback(i, 'photo')
     callback(i, 'cut')
+    callback(i, 'matte')
   }
   for (const b of state.boards) callback(b, 'photo')
 }

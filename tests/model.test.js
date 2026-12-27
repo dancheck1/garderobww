@@ -1,7 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  sample,
+  upgrade,
+  shelfName,
+  recordWear,
+  removeWear,
+  loadHours,
   blank,
   validate,
   item,
@@ -10,28 +14,91 @@ import {
   removeItem,
   suggest,
   dateKey,
-  toggleWear,
   since,
   due,
   changeStatus,
 } from '../app/src/main/assets/model.js'
 import { styles, palette, drawing } from '../app/src/main/assets/art.js'
 
-test('Демо и пустой гардероб переживают экспорт', () => {
+import { outfitFor, parseForecast, locationPoint, skyKind } from '../app/src/main/assets/weather.js'
+function sample() {
+  const db = blank()
+  db.items = ['shirt', 'jumper', 'jeans', 'boot', 'tee', 'shorts', 'shoe', 'down', 'windbreaker'].map((k) =>
+    item(k),
+  )
+  db.looks = [
+    look(
+      'A',
+      db.items.slice(0, 4).map((i) => i.id),
+    ),
+    look(
+      'B',
+      db.items.slice(4, 7).map((i) => i.id),
+    ),
+  ]
+  return db
+}
+test('Пустой и заполненный гардероб переживают экспорт', () => {
   for (const data of [blank(), sample()]) assert.deepEqual(validate(JSON.parse(JSON.stringify(data))), data)
 })
-test('Одна отметка в день, повторное нажатие отменяет её', () => {
-  const i = item('tee', palette[1])
-  toggleWear(i, dateKey())
-  assert.equal(since(i), 1)
-  toggleWear(i, dateKey())
-  assert.equal(since(i), 0)
-  assert.throws(() => toggleWear(i, '2999-01-01'))
+test('Носки за день суммируются, их можно менять и удалять', () => {
+  const i = item('tee'),
+    d = dateKey()
+  recordWear(i, d, 4, 'low')
+  recordWear(i, d, 3, 'sport')
+  assert.equal(i.worn.length, 1)
+  assert.equal(since(i), 2)
+  assert.equal(loadHours(i), 10.1)
+  assert.equal(due(i), true)
+  recordWear(i, d, 2, 'normal', i.sessions[0].id)
+  assert.equal(loadHours(i), 9.5)
+  removeWear(i, i.sessions[1].id)
+  assert.equal(due(i), false)
+  assert.throws(() => recordWear(i, d, 23, 'high'))
+  assert.throws(() => recordWear(i, '2999-01-01', 6, 'normal'))
+  assert.throws(() => recordWear(i, d, 0.01, 'low'))
+})
+test('Носка в день стирки учитывается после сброса', () => {
+  const i = item('shirt')
+  recordWear(i, dateKey(), 8, 'normal')
+  const key = i.sessions[0].id
+  changeStatus(i, 'washed')
+  recordWear(i, dateKey(), 2, 'sport')
+  recordWear(i, dateKey(), 4, 'high', key)
+  assert.equal(loadHours(i), 5)
+  assert.equal(i.sessions.length, 2)
+})
+test('Чистый старт, перенос старых данных без поля бренда', () => {
+  assert.deepEqual(blank().items, [])
+  const old = { ...sample(), demo: false, version: 1 }
+  old.items[0].brand = 'test'
+  old.items[0].limit = 2
+  old.items[0].worn = ['2025-01-01']
+  const i = upgrade(old).items[0]
+  assert.equal('brand' in i, false)
+  assert.equal(i.limit, 16)
+  assert.equal(i.sessions[0].estimated, true)
+  assert.equal(shelfName(i), 'Рубашки')
+  assert.equal(shelfName(item('jumper')), 'Джемперы')
+  assert.equal(upgrade({ ...sample(), demo: true, version: 1 }).items.length, 0)
+})
+test('Свой снимок в старом демошкафу сохраняется вместе со связями', () => {
+  const d = { ...sample(), demo: true, version: 1 }
+  const i = d.items[0]
+  i.photo = 'data:image/jpeg;base64,AAA='
+  i.view = 'photo'
+  const out = upgrade(d)
+  assert.deepEqual(out.items, [i])
+  assert.equal(out.looks.length, 1)
+  assert.deepEqual(
+    out.looks[0].parts.map((p) => p.id),
+    [i.id],
+  )
 })
 test('Подсказка не меняет статус, отмена корзины не сбрасывает счётчик', () => {
   const i = item('shirt', palette[0])
-  toggleWear(i, '2023-02-01')
-  toggleWear(i, '2023-01-01')
+  recordWear(i, '2023-02-01', 8, 'normal')
+  recordWear(i, '2023-01-01', 8, 'normal')
   assert.equal(due(i), true)
   assert.equal(i.status, 'clean')
   changeStatus(i, 'basket')
@@ -42,7 +109,7 @@ test('Подсказка не меняет статус, отмена корзи
   assert.equal(due(i), false)
   assert.equal(since(i), 0)
   assert.deepEqual(i.worn, ['2023-01-01', '2023-02-01'])
-  toggleWear(i, '2023-03-01')
+  recordWear(i, '2023-03-01', 8, 'normal')
   assert.equal(since(i), 0)
 })
 test('Удаление вещи очищает пустые образы, планы и доски', () => {
@@ -114,8 +181,63 @@ test('Подбор учитывает сезон и отдаёт приорит�
   autumn.season = 'Осень'
   const used = item('tee', palette[0])
   used.limit = 1
-  toggleWear(used, '2023-02-01')
+  recordWear(used, '2023-02-01', 8, 'normal')
   assert.deepEqual(suggest([spring, autumn, used], 'Весна'), [spring.id])
   assert.deepEqual(suggest([spring, autumn], 'Осень'), [autumn.id])
   assert.deepEqual(suggest([spring, autumn], 'Лето'), [])
+})
+test('В жару выбирает лёгкие вещи, в холод добавляет верхнюю одежду', () => {
+  const { items } = sample()
+  const hot = outfitFor(items, { min: 28, wind: 2, wet: false })
+  assert.deepEqual(
+    hot.map((r) => r.pick.style),
+    ['tee', 'shorts', 'shoe'],
+  )
+  const cold = outfitFor(items, { min: -15, wind: 10, wet: true })
+  assert.deepEqual(
+    cold.map((r) => r.pick.style),
+    ['jumper', 'jeans', 'boot', 'down'],
+  )
+})
+test('Во время дождя предпочитает непромокаемую обувь и не предлагает вещи в стирке', () => {
+  const { items } = sample()
+  const weather = { min: 17, wet: true, wind: 5 }
+  const shoe = items.find((i) => i.style === 'shoe')
+  shoe.waterproof = true
+  assert.equal(outfitFor(items, weather)[2].pick, shoe)
+  changeStatus(shoe, 'basket')
+  assert.equal(outfitFor(items, weather)[2].pick.style, 'boot')
+  const upper = item('shirt')
+  recordWear(upper, dateKey(), 8, 'sport')
+  assert.equal(outfitFor([upper], weather)[0].pick, undefined)
+  assert.equal(outfitFor([], { ...weather, wet: false, wind: 10 }).length, 4)
+})
+test('Прогноз учитывает изменения за 6 часов и округляет координаты', () => {
+  const w = parseForecast({
+    current: {
+      time: '2026-03-04T10:00',
+      is_day: 1,
+      temperature_2m: 18,
+      apparent_temperature: 16,
+      weather_code: 0,
+      wind_speed_10m: 36,
+    },
+    hourly: {
+      time: ['2026-03-04T10:00', '2026-03-04T11:00'],
+      temperature_2m: [18, 12],
+      apparent_temperature: [16, 9],
+      precipitation_probability: [0, 70],
+      weather_code: [0, 63],
+    },
+  })
+  assert.equal(w.min, 9)
+  assert.equal(w.wind, 10)
+  assert.ok(w.wet)
+  assert.equal(locationPoint('A', 55.7567, 37.6246).lat, 55.76)
+  assert.throws(() => parseForecast({}))
+  assert.deepEqual(
+    [0, 2, 3, 51, 61, 71, 86, 95].map((k) => skyKind(k)),
+    ['sun', 'part', 'cloud', 'rain', 'rain', 'snow', 'snow', 'storm'],
+  )
+  assert.equal(skyKind(0, true), 'night')
 })

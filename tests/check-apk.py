@@ -5,7 +5,7 @@ from zipfile import ZipFile
 
 source = Path('app/src/main')
 manifest = ElementTree.parse(source / 'AndroidManifest.xml')
-assert not manifest.findall('uses-permission')
+assert {x.get('{http://schemas.android.com/apk/res/android}name') for x in manifest.findall('uses-permission')} == {'android.permission.INTERNET', 'android.permission.ACCESS_COARSE_LOCATION'}
 with ZipFile('build/Garderob.apk') as apk:
     assert apk.testzip() is None
     required = {'classes.dex', 'AndroidManifest.xml', 'resources.arsc', 'res/drawable/icon.xml'}

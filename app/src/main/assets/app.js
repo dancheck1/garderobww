@@ -1,16 +1,23 @@
 import { styles, palette, drawing } from './art.js'
 import { icons } from './icons.js'
 import { openDB, save } from './storage.js'
-import { readPhoto } from './photo.js'
+import { cities, forecast, locate, skyNames, outfitFor } from './weather.js'
+import { showSky } from './sky.js'
+import { readPhoto, imageContext, retouch, encodeMask } from './photo.js'
 import {
   id,
   dateKey,
   blank,
-  sample,
+  upgrade,
+  activity,
+  recordWear,
+  removeWear,
+  loadHours,
+  currentSessions,
+  shelfName,
   item,
   since,
   due,
-  toggleWear,
   changeStatus,
   suggest,
   look,
@@ -31,7 +38,8 @@ const tabs = [
   ['chart-no-axes-column', 'Итоги'],
 ]
 const statuses = { clean: 'В шкафу', basket: 'В корзине', washing: 'Стирается' }
-const categories = ['Все', 'Верх', 'Низ', 'Обувь', 'Платья', 'Верхняя одежда', 'Аксессуары']
+const wearCount = (n) =>
+  n + ([2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? ' раза' : ' раз')
 const seasons = ['Любой', 'Весна', 'Лето', 'Осень', 'Зима']
 const today = () => dateKey(),
   asDate = (d) => new Date(d + 'T12:00')
@@ -80,7 +88,6 @@ let db,
   draft,
   selected,
   focusPart,
-  stageDay,
   editing,
   saveLock = false,
   toastTimer
@@ -102,11 +109,13 @@ function modal(title, body, kind = '') {
   sheet.innerHTML = `<header><h2>${esc(title)}</h2>${round('close', 'x', 'Закрыть')}</header><section>${body}</section>`
   if (!sheet.open) sheet.showModal()
   sheet.scrollTop = 0
+  if (kind === 'weather') redrawSky()
 }
 function close() {
   document.body.append($('#toast'))
   sheet.close()
   sheet.innerHTML = ''
+  if ($('main .scene') && !$('main .scene canvas')) redrawSky()
   mode = ''
 }
 function confirmBox(title, detail, code, caption = 'Удалить') {
@@ -122,7 +131,12 @@ async function commit(change, msg = 'Сохранено', after = () => {}) {
   const before = {
     ...db,
     plans: { ...db.plans },
-    items: db.items.map((i) => ({ ...i, worn: [...i.worn], washes: [...i.washes] })),
+    items: db.items.map((i) => ({
+      ...i,
+      worn: [...i.worn],
+      washes: [...i.washes],
+      sessions: i.sessions.map((s) => ({ ...s })),
+    })),
     looks: structuredClone(db.looks),
     boards: db.boards.map((b) => ({ ...b })),
     wishes: [...db.wishes],
@@ -143,12 +157,11 @@ async function commit(change, msg = 'Сохранено', after = () => {}) {
   after()
   if (msg) toast(msg)
 }
-function art(i, hang = false) {
+function art(i) {
   const src = i.view === 'shape' ? '' : i[i.view]
-  const hook = hang
-    ? '<svg class="hook" viewBox="0 0 90 30"><path d="M41 5a4 4 0 1 1 6 3l-2 2v3" fill="none" stroke="#705a45" stroke-width="2"/><path d="M11 26L45 13L79 26Z" fill="none" stroke="#bc8957" stroke-width="4" stroke-linejoin="round"/></svg>'
-    : ''
-  return src ? hook + `<img alt="" src="${src}" class="garment ${i.view}">` : drawing(i, hang)
+  return src
+    ? '<img loading="lazy" alt="" class="garment ' + i.view + '" src="' + src + '">'
+    : drawing(i, false)
 }
 function badge(i) {
   if (i.status !== 'clean' || due(i))
@@ -170,44 +183,212 @@ function stack(items) {
   return items
     .map(
       (i) =>
-        `<div class="row"><button class="grow" data-a="detail:${i.id}"><div class="thumb">${art(i)}</div><span>${esc(i.name)}<small>${i.worn.length ? 'Последний раз ' + fmt(i.worn.at(-1)) : 'Ещё не носил'} • ${since(i)} после стирки</small></span></button>${round('wear:' + i.id, i.worn.includes(today()) ? 'check-check' : 'check', 'Носил сегодня', i.worn.includes(today()) ? 'green' : '')}</div>`,
+        `<div class="row"><button class="grow" data-a="detail:${i.id}"><div class="thumb">${art(i)}</div><span>${esc(i.name)}<small>${i.worn.length ? 'Последний раз ' + fmt(i.worn.at(-1)) : 'Ещё не носил'} • ${wearCount(since(i))} после стирки</small></span></button>${round('wear:' + i.id, i.worn.includes(today()) ? 'check-check' : 'check', 'Носил сегодня', i.worn.includes(today()) ? 'green' : '')}</div>`,
     )
     .join('')
 }
 function header(title, buttons = '', sub = '') {
   return `<header><div><h1>${title}</h1>${sub ? '<small>' + sub + '</small>' : ''}</div><aside>${buttons}</aside></header>`
 }
+let place,
+  sky,
+  weatherError = '',
+  weatherBusy = false,
+  towns = [],
+  weatherGeneration = 0
+try {
+  const config = JSON.parse(localStorage.getItem('forecast') || 'null')
+  if (config?.place) {
+    place = config.place
+    sky = config.sky
+  }
+} catch {}
+const freshSky = () => (sky && Date.now() - sky.stamp < 3 * 3600000 ? sky : null)
+const degrees = (v) => (Math.round(v) > 0 ? '+' : '') + Math.round(v) + '°'
+const sceneIcon = (k) =>
+  ({
+    snow: 'snowflake',
+    rain: 'cloud-rain',
+    storm: 'lightning',
+    sun: 'sun',
+    cloud: 'cloud',
+    night: 'moon',
+    nightcloud: 'moon',
+  })[k] || 'cloud-sun'
+function weatherCard(large = false) {
+  const w = freshSky(),
+    kind = w?.kind || 'part'
+  const status = weatherBusy
+    ? 'Обновляем…'
+    : weatherError
+      ? 'Нет связи · повторить'
+      : w
+        ? 'Что надеть'
+        : 'Настроить погоду'
+  const label = place ? esc(place.name) : 'Погода рядом'
+  const caption = w ? degrees(w.temp) + ' <em>' + skyNames[kind] + '</em>' : label
+  const html = `<span class="weatherText">${w ? '<small>' + label + ' · ' + w.time + '</small>' : ''}<strong>${caption}</strong>
+ ${w ? '<span>Ощущается как ' + degrees(w.feel) + '</span>' : '<span>Подбор вещей на сегодня</span>'}
+ ${large ? '' : '<b>' + status + icon('arrow-right', 16) + '</b>'}</span>
+ <span class="scene">${icon(sceneIcon(kind), 64)}</span>`
+  return large ? `<div class="forecast ${kind}">${html}</div>` : btn('weather', html, 'forecast ' + kind)
+}
+function redrawSky() {
+  const element = sheet.open ? $('dialog .scene') : $('main .scene')
+  const w = freshSky()
+  showSky(element, w?.kind || 'part', w?.wind)
+}
+function settingsWeather() {
+  modal(
+    'Местоположение',
+    `
+ ${action('locate', 'cloud-sun', weatherBusy ? 'Определяем…' : 'Определить автоматически', 'primary full')}
+ <p>Для прогноза Open-Meteo получает примерные координаты. Геолокация обновляется при открытии приложения. Можно выбрать город вручную.</p>
+ <form id="city"><label>Город<input type="search" name="city" placeholder="Например, Казань" minlength="2" maxlength="80" required></label>
+ <button class="secondary full">Найти город</button></form>
+ <div id="towns" aria-live="polite"></div><p id="weatherError">${esc(weatherError)}</p>
+ ${place ? action('forgetWeather', 'x', 'Отключить погоду', 'plain full') : ''}
+ <small>Прогноз и поиск городов · Open-Meteo</small>`,
+    'place',
+  )
+}
+async function findTown(query) {
+  const el = $('#towns')
+  el.textContent = 'Ищем…'
+  try {
+    const result = await cities(query)
+    if (!el.isConnected) return
+    towns = result
+    el.innerHTML =
+      towns
+        .map((t, n) =>
+          btn(
+            'town:' + n,
+            '<span>' + esc(t.name) + '<small>' + esc(t.region) + '</small></span>' + icon('chevron-right'),
+            'row city',
+          ),
+        )
+        .join('') || '<p>Город не найден. Проверьте написание.</p>'
+  } catch (e) {
+    el.textContent = e.message
+  }
+}
+function forecastSheet() {
+  const w = freshSky()
+  if (!w) return settingsWeather()
+  const suggestions = outfitFor(db.items, w)
+  modal(
+    'Что надеть',
+    weatherCard(true) +
+      `
+ <div class="weatherBar"><span>Ветер ${Math.round(w.wind)} м/с</span><span>Шанс осадков до ${w.chance}%</span></div>
+ <div class="hours">${w.hours.map((h) => '<div><small>' + h.time + '</small>' + icon(sceneIcon(h.kind), 19) + '<b>' + degrees(h.temp) + '</b></div>').join('')}</div>
+ <h3>На ближайшие 6 часов</h3>
+ <p>Минимум по ощущениям ${degrees(w.min)}. ${w.wet ? 'Выбирайте непромокаемые вещи.' : ''} ${w.wind >= 8 ? 'При сильном ветре пригодится ветрозащитный слой.' : ''}</p>
+ ${suggestions.map(({ label, pick, advice, note }) => btn(pick ? 'detail:' + pick.id : 'newForWeather', `<div class="thumb">${pick ? art(pick) : icon('plus')}</div><span><small>${label}</small>${pick ? esc(pick.name) : advice}<small>${pick ? note : 'Нет подходящей вещи · Добавить'}</small></span>${icon('chevron-right', 17)}`, 'row grow advice')).join('')}
+ ${suggestions.some((r) => r.pick) ? action('weatherLook', 'sparkles', 'На холст', 'primary full') : ''}
+ <div class="pair">${action('reloadWeather', 'refresh-cw', weatherBusy ? 'Обновляем…' : 'Обновить', 'secondary')}${action('location', 'settings-2', 'Изменить', 'secondary')}</div>
+ <small>${weatherError ? esc(weatherError) + ' Используем сохранённый прогноз. ' : ''}Open-Meteo · Время местное</small>`,
+    'weather',
+  )
+}
+async function refreshForecast(target = place, interactive = false) {
+  if (!target) return
+  const token = ++weatherGeneration
+  weatherBusy = true
+  weatherError = ''
+  if (interactive) {
+    const el = $('#weatherError') || $('dialog section > small:last-child')
+    if (el) el.textContent = 'Получаем прогноз…'
+  }
+  try {
+    const point = target.auto ? await locate() : target
+    if (token !== weatherGeneration) return
+    const w = await forecast(point)
+    if (token !== weatherGeneration) return
+    place = point
+    sky = w
+    try {
+      localStorage.setItem('forecast', JSON.stringify({ place, sky }))
+    } catch {}
+  } catch (e) {
+    if (token === weatherGeneration) weatherError = e.message
+  } finally {
+    if (token === weatherGeneration) {
+      weatherBusy = false
+      if (tab === 0) {
+        const node = $('main .forecast')
+        if (node) node.outerHTML = weatherCard()
+      }
+      if (interactive && sheet.open && ['place', 'weather'].includes(mode)) {
+        if (weatherError && mode === 'place') $('#weatherError').textContent = weatherError
+        else forecastSheet()
+      } else if (!sheet.open) redrawSky()
+    }
+  }
+}
+function refreshIfNeeded() {
+  if (place && !weatherBusy && (!sky || Date.now() - sky.stamp >= 1800000)) refreshForecast()
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    refreshIfNeeded()
+    if (!sheet.open) render()
+  }
+})
 function closet() {
-  const clothes = db.items.filter((i) => !cat || styles[i.style][1] === categories[cat])
-  const rows = [['Верх', 'Верхняя одежда', 'Платья'], ['Низ'], ['Обувь', 'Аксессуары']]
-  const count = db.items.filter((i) => i.status !== 'clean').length
-  const shelf = rows
-    .map((cats, n) => {
-      const items = clothes.filter((i) => cats.includes(styles[i.style][1]))
-      return `<div class="shelf row${n}"><div class="rail">${items.map((i) => btn('detail:' + i.id, art(i, n < 2) + badge(i), 'slot ' + i.style, i.name + ', ' + statuses[i.status])).join('') || btn('add:' + n, icon('plus', 18), 'ghost', 'Добавить на полку')}</div></div>`
+  const top = header(
+    'Мой шкаф',
+    db.items.length
+      ? round('search', 'search', 'Поиск и фильтры') + addBtn
+      : round('settings', 'settings-2', 'Настройки'),
+    db.items.length ? amount(db.items.length) : '',
+  )
+  if (!db.items.length)
+    return (
+      top +
+      weatherCard() +
+      `
+ <div class="first">
+ <div class="hangerArt">
+ <svg viewBox="0 0 220 145" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+ <circle cx="110" cy="72" r="68" fill="#efeffa"/>
+ <path d="M37 33V21H51M169 21H183V33M183 112V124H169M51 124H37V112" stroke="#958ec6" stroke-width="2.4"/>
+ <path d="M98 54a12 12 0 1 1 19 10q-7 5-7 11" stroke="#484265" stroke-width="4"/>
+ <path d="M110 73Q101 73 91 79L54 99Q46 106 58 108H162Q174 106 166 99L129 79Q119 73 110 73Z" fill="#fafaff" stroke="#484265" stroke-width="4"/>
+ <path d="M87 90L68 100" stroke="#cbc7eb" stroke-width="4"/>
+ <path d="M152 32q0 12 12 12-12 0-12 12 0-12-12-12 12 0 12-12M65 55q0 8 8 8-8 0-8 8 0-8-8-8 8 0 8-8" fill="#8f84cc" stroke="#8f84cc" stroke-width="2"/>
+ </svg></div>
+ <h2>Добавьте первую вещь</h2>
+ <p>Сделайте фото и выберите тип вещи. Каждому типу мы отведём свою полку.</p>
+ <div class="firstActions">${action('shoot', 'camera', 'Сфотографировать', 'primary full')}${action('pick', 'image', 'Выбрать из галереи', 'secondary full')}</div>
+ ${btn('add', 'Добавить без фото', 'textlink')}</div>`
+    )
+  const groups = [...new Set(db.items.map(shelfName))].sort((a, b) => a.localeCompare(b, 'ru'))
+  if (cat > groups.length) cat = 0
+  const active = groups[cat - 1]
+  const itemsFor = (g) => db.items.filter((i) => shelfName(i) === g)
+  const shelf = groups
+    .map((g, n) => {
+      const rows = itemsFor(g)
+      return `<section class="shelf"><div class="shelfHead">${btn('cat:' + (n + 1), esc(g) + ' <small>' + rows.length + '</small>' + icon('chevron-right', 16))}${round('add:' + rows[0].id, 'plus', 'Добавить в ' + g)}</div>
+   <div class="rail scroll">${rows.map((i) => card(i)).join('')}</div></section>`
     })
     .join('')
   return (
-    header(
-      'Мой шкаф',
-      round('search', 'search', 'Поиск и фильтры') + addBtn,
-      `${amount(db.items.length)} <i>•</i> ${count} в стирке`,
-    ) +
-    `<div class="scroll chips">${categories.map((s, k) => btn('cat:' + k, s, k === cat ? 'on' : '')).join('')}</div>
- ${
-   cat
-     ? clothes.length
-       ? cards(clothes)
-       : empty('Пока пусто', 'Добавьте первую вещь в эту категорию', action('add', 'plus', 'Добавить вещь'))
-     : '<div class="wood"><div class="inside">' + shelf + '</div></div>'
- }
- <div class="pair home">${action('build', 'sparkles', 'Собрать образ')}${action('log', 'circle-check', 'Носил сегодня', 'secondary')}</div>
- ${db.demo ? btn('demo', 'Демошкаф · Начать свой ' + icon('arrow-right', 16), 'demo') : '<div class="quick">' + action('search', 'grid-2x2', 'Все вещи', 'demo') + action('boards', 'images', 'Мои доски', 'demo') + '</div>'}`
+    top +
+    weatherCard() +
+    `<div class="pair home">${action('log', 'circle-check', 'Что носил')}${action('build', 'sparkles', 'Собрать образ', 'secondary')}</div>
+ <div class="scroll chips">${['Все', ...groups].map((s, k) => btn('cat:' + k, esc(s), k === cat ? 'on' : '')).join('')}</div>
+ ${active ? cards(itemsFor(active)) : shelf}
+ <div class="quick">${action('search', 'grid-2x2', 'Все вещи', 'demo')}${action('boards', 'images', 'Мои доски', 'demo')}</div>`
   )
 }
+
 function render() {
   main.innerHTML = [closet, looks, calendar, laundry, stats][tab]()
-  const count = db.items.filter((i) => i.status !== 'clean').length
+  const count = db.items.filter((i) => i.status !== 'clean' || due(i)).length
+  redrawSky()
   $('nav').innerHTML = tabs
     .map(([ic, t], k) =>
       btn(
@@ -222,7 +403,7 @@ function render() {
 function search() {
   modal(
     'Мои вещи',
-    `<input id="query" type="search" placeholder="Название, размер, состав, бренд" value="${esc(filter.text)}">
+    `<input id="query" type="search" placeholder="Тип, название, размер или состав" value="${esc(filter.text)}">
  <div class="pair">${select('Показать', 'status', opts(['Все', 'В шкафу', 'Ещё не носил', 'Носил сегодня', 'Избранное', 'Пора стирать']), filter.status)}${select('Сезон', 'season', opts(seasons), filter.season)}</div><div id="results"></div>`,
     'search',
   )
@@ -236,7 +417,7 @@ function search() {
 function results() {
   const rows = db.items.filter(
     (i) =>
-      [i.name, styles[i.style][0], i.material, i.size, i.brand, i.notes]
+      [i.name, styles[i.style][0], i.material, i.size, shelfName(i), i.notes]
         .join(' ')
         .toLowerCase()
         .includes(filter.text.toLowerCase().trim()) &&
@@ -253,26 +434,51 @@ function results() {
   $('#results').innerHTML =
     '<h3>' + amount(rows.length) + '</h3>' + (rows.length ? cards(rows) : '<p>Ничего не найдено</p>')
 }
+const hours = (n) => Number(n.toFixed(2)).toLocaleString('ru') + ' ч'
+function care(i) {
+  const load = loadHours(i),
+    total = currentSessions(i).reduce((a, s) => a + s.hours, 0)
+  const conclusion =
+    i.status !== 'clean'
+      ? statuses[i.status]
+      : !i.limit
+        ? 'Ручной режим'
+        : due(i)
+          ? 'Пора постирать'
+          : load >= i.limit * 0.75
+            ? 'Скоро в стирку'
+            : load
+              ? 'Можно ещё носить'
+              : 'Чистая вещь'
+  return `<div class="care ${due(i) ? 'due' : ''}"><div><b>${conclusion}</b><span>${wearCount(since(i))} · ${hours(total)}</span></div>
+ ${i.limit ? `<progress value="${Math.min(load, i.limit)}" max="${i.limit}"></progress><small>С учётом активности · ${hours(load)} из ${hours(i.limit)}</small>` : '<small>Подсказки отключены</small>'}</div>`
+}
+function sessionButton(i, s) {
+  return btn(
+    'editWear:' + i.id + ':' + s.id,
+    `<span>${fmt(s.day)} ${s.day.slice(0, 4)}<small>${activity[s.level][0]}${s.estimated ? ' · оценка' : ''}${s.washed ? ' · до стирки' : ''}</small></span><b>${hours(s.hours)}</b>${icon('pencil', 16)}`,
+    'row session',
+  )
+}
 function detail(i) {
-  const worn = i.worn.includes(today())
   modal(
     i.name,
-    `<div class="hero">${i.photo ? '<img class="garment" alt="" src="' + i.photo + '">' : art(i)}
+    `<div class="hero">${art(i)}
  ${round('fav:' + i.id, 'heart', 'Избранное', i.fav ? 'liked' : '')}</div>
- <div class="info">${[styles[i.style][0], i.size, i.brand, i.season === 'Любой' ? '' : i.season].filter(Boolean).map(esc).join(' · ')}</div>
+ <div class="info">${[shelfName(i), i.size, i.season === 'Любой' ? '' : i.season, i.waterproof ? 'Защита от воды' : ''].filter(Boolean).map(esc).join(' · ')}</div>
  <p>${esc(i.material)} ${esc(i.notes)}</p>
- <div class="numbers"><div><strong>${i.worn.length}</strong>Всего носок</div><div><strong>${since(i)}${i.limit ? ' / ' + i.limit : ''}</strong>После стирки</div><div><strong>${i.price && i.worn.length ? money(i.price / i.worn.length) : '—'}</strong>За носку</div></div>
- <p>${statuses[i.status]} ${due(i) && i.status === 'clean' ? ' · Пора постирать' : ''}</p>
- <div class="pair">${action('wear:' + i.id, worn ? 'undo-2' : 'check', worn ? 'Отменить носку' : 'Носил сегодня')}${action('status:' + i.id, 'washing-machine', 'Стирка', 'secondary')}</div>
- <h3>История</h3><p>${
-   i.worn.length
-     ? i.worn
+ ${care(i)}
+ <div class="pair">${action('wear:' + i.id, 'plus', 'Носил')}${action('status:' + i.id, 'washing-machine', 'Стирка', 'secondary')}</div>
+ <div class="numbers"><div><strong>${i.sessions.length}</strong>Всего носок</div><div><strong>${hours(i.sessions.reduce((a, s) => a + s.hours, 0))}</strong>Всего часов</div><div><strong>${i.price && i.sessions.length ? money(i.price / i.sessions.length) : '—'}</strong>За носку</div></div>
+ <h3>История</h3>${
+   i.sessions.length
+     ? i.sessions
          .slice()
          .reverse()
-         .map((d) => btn('day:' + d, fmt(d) + ' ' + d.slice(0, 4), 'chip'))
-         .join(' ')
-     : 'Пока без носок'
- }</p>
+         .map((s) => sessionButton(i, s))
+         .join('')
+     : '<p>Вы ещё не носили эту вещь.</p>'
+ }
  ${i.washes.length ? '<p>Стирки · ' + i.washes.map(fmt).join(', ') + '</p>' : ''}
  <div class="pair">${action('edit:' + i.id, 'pencil', 'Изменить', 'secondary')}${action('delete:' + i.id, 'trash-2', 'Удалить', 'plain red')}</div>`,
   )
@@ -280,80 +486,196 @@ function detail(i) {
 function status(i) {
   modal(
     'Уход за вещью',
-    `<h3>${esc(i.name)} · ${statuses[i.status]}</h3>
+    `<h3>${esc(i.name)}</h3>${care(i)}
  ${[
    ['basket', 'В корзину'],
    ['washing', 'Стирается'],
    ['washed', 'Постирано'],
    ['clean', 'Вернуть без стирки'],
  ]
+   .filter(([s]) => s !== i.status)
    .map(([k, t]) => btn('set:' + i.id + ':' + k, t, 'secondary full'))
    .join('')}
- <p>«Постирано» обнулит число носок после стирки и вернёт вещь в шкаф.</p>`,
+ <p>«Постирано» обнулит нагрузку и вернёт вещь в шкаф. История сохранится.</p>`,
   )
 }
 function photoInput() {
-  return `<div class="pair"><label class="secondary">${icon('image', 18)} Галерея<input hidden type="file" accept="image/*" id="gallery"></label>
- <label class="secondary">${icon('camera', 18)} Камера<input hidden type="file" accept="image/*" capture="environment" id="camera"></label></div>`
+  return `<div class="pair"><label class="secondary">${icon('camera', 18)} Камера<input hidden type="file" accept="image/*" capture="environment" id="camera"></label>
+ <label class="secondary">${icon('image', 18)} Галерея<input hidden type="file" accept="image/*" id="gallery"></label></div>`
 }
-function formItem(i, isEdit) {
+let mask,
+  photoJob = 0
+function formItem(i, isEdit, preset = false) {
   draft = { ...i }
   editing = isEdit
+  mask = null
+  photoJob++
+  const chosen = isEdit || preset
   modal(
     isEdit ? 'Изменить вещь' : 'Новая вещь',
     `<form id="item">
- ${db.demo && !isEdit ? '<p>Первая своя вещь заменит все демоданные.</p>' : ''}
  <div id="preview"></div>${photoInput()}
- ${input('Название', 'name', isEdit ? i.name : '', 'placeholder="Например, любимый свитер"')}
- <div class="pair">${select('Тип', 'style', Object.fromEntries(Object.entries(styles).map(([k, a]) => [k, a[0]])), i.style)}${input('Размер', 'size', i.size, 'placeholder="M, 46, 32/34"')}</div>
- <label>Цвет</label><div class="colors">${palette.map((c) => btn('color:' + c, '<i style="background:' + c + '"></i>', c === i.color ? 'pick' : '', c)).join('')}<input type="color" aria-label="Свой цвет" name="color" value="${i.color}"></div>
- <label class="tick"><input type="checkbox" name="stripe" ${i.stripe ? 'checked' : ''}> В полоску</label>
+ ${select('Тип вещи', 'style', { '': 'Выберите тип', ...Object.fromEntries(Object.entries(styles).map(([k, a]) => [k, a[0]])) }, chosen ? i.style : '')}
+ ${input('Своя полка · необязательно', 'customType', i.customType, 'placeholder="Например, офисные рубашки" maxlength="50"')}
+ ${input('Название', 'name', isEdit ? i.name : '', 'placeholder="Например, белая в полоску"')}
+ <div class="pair">${input('Размер', 'size', i.size, 'placeholder="M, 46, 32/34"')}${select('Сезон', 'season', opts(seasons), i.season)}</div>
  ${input('Состав', 'material', i.material, 'placeholder="95% хлопок, 5% эластан"')}
- <div class="pair">${input('Бренд', 'brand', i.brand)}${select('Сезон', 'season', opts(seasons), i.season)}</div>
- <div class="pair">${input('Цена, ₽', 'price', i.price || '', 'type="number" step="0.01" min="0"')}${input('Носок до стирки', 'limit', i.limit, 'type="number" min="0" max="999"')}</div>
- <small>0 — без напоминания. Статус меняете вы.</small>
- ${input('Заметки и уход', 'notes', i.notes)}
+ <label>Цвет</label><div class="colors">${palette.map((c) => btn('color:' + c, '<i style="background:' + c + '"></i>', c === i.color ? 'pick' : '', c)).join('')}<input type="color" aria-label="Свой цвет" name="color" value="${i.color}"></div>
+ <h3>Для подбора по погоде</h3>
+ ${select('Насколько тёплая вещь', 'warmth', { 1: 'Лёгкая', 2: 'Умеренно лёгкая', 3: 'Средняя', 4: 'Тёплая', 5: 'Очень тёплая' }, String(i.warmth))}
+ <label class="tick"><input type="checkbox" name="waterproof" ${i.waterproof ? 'checked' : ''}> Защищает от дождя</label>
+ <h3>Уход</h3>
+ <div class="pair">${input('До стирки, ч', 'limit', i.limit, 'type="number" step="0.25" min="0" max="8000" required')}${input('Цена, ₽', 'price', i.price || '', 'type="number" min="0" step="0.01"')}</div>
+ <small>Часы при обычной активности. 0 — без напоминаний. Порог можно изменить.</small>
+ ${input('Заметки', 'notes', i.notes, 'placeholder="Например, ручная стирка"')}
  <button class="primary full">Сохранить вещь</button></form>`,
     'editor',
   )
   preview()
-  $('#item').oninput = (e) => {
+  const form = $('#item')
+  form.elements.style.required = true
+  form.oninput = (e) => {
     const t = e.target
-    if (['style', 'color', 'stripe'].includes(t.name)) {
-      draft[t.name] = t.type === 'checkbox' ? t.checked : t.value
+    if (t.name === 'style' && t.value) {
+      draft.style = t.value
+      form.elements.limit.value = styles[t.value][3]
+      form.elements.warmth.value = styles[t.value][4]
+      preview()
+    }
+    if (t.name === 'color') {
+      draft.color = t.value
       preview()
     }
   }
 }
 function preview() {
-  $('#preview').innerHTML =
-    `<div class="hero compact">${art(draft)}</div>` +
-    (draft.photo
-      ? '<div class="chips">' +
-        [
-          ['photo', 'Фото'],
-          ['cut', 'Без фона'],
-          ['shape', 'Силуэт'],
-        ]
-          .filter(([k]) => k !== 'cut' || draft.cut)
-          .map(([k, t]) => btn('display:' + k, t, draft.view === k ? 'on' : ''))
-          .join('') +
-        round('noPhoto', 'trash-2', 'Убрать фото') +
-        '</div>'
-      : '')
+  if ($('#item button:not([type])').disabled) return
+  $('#preview').innerHTML = draft.photo
+    ? `<div class="hero compact">${art(draft)}</div>
+ <div class="seg">${btn('display:photo', 'Оригинал', draft.view === 'photo' ? 'on' : '')}${btn('display:cut', 'Без фона', draft.view === 'cut' ? 'on' : '')}${btn('touchup', icon('pencil', 15) + ' Кисть')}</div>
+ <div id="brush"></div><div class="quick">${btn('recut', 'Вырезать заново', 'textlink')}${btn('noPhoto', 'Убрать фото', 'textlink')}</div>`
+    : `<div class="cameraHint">${icon('camera', 26)}<span>Снимите одну вещь целиком<br>на контрастном фоне</span></div>`
   $$('.colors button').forEach((b) => b.classList.toggle('pick', b.dataset.a === 'color:' + draft.color))
 }
-function log(d, ids) {
-  stageDay = d
-  selected = ids || db.items.filter((i) => i.worn.includes(d)).map((i) => i.id)
+async function processPhoto(file) {
+  const job = ++photoJob,
+    form = $('#item')
+  form.querySelector('button:not([type])').disabled = true
+  $('#preview').innerHTML =
+    '<div class="cameraHint processing">' + icon('sparkles', 24) + ' Убираем фон на устройстве…</div>'
+  try {
+    const { mask: layer, ...data } = await readPhoto(file)
+    if (!form.isConnected || job !== photoJob) return
+    mask = layer
+    Object.assign(draft, data)
+    if (!data.cut) toast('Не удалось выделить вещь. Можно убрать фон кистью.')
+  } finally {
+    if (form.isConnected && job === photoJob) {
+      form.querySelector('button:not([type])').disabled = false
+      preview()
+    }
+  }
+}
+async function brush() {
+  const box = $('#brush')
+  box.innerHTML = `<canvas></canvas><div class="seg"><button type="button" class="on" data-tool="erase">Стереть</button><button type="button" data-tool="add">Вернуть</button><button type="button" data-tool="undo">Отменить</button></div>
+ <label>Кисть <input type="range" min="3" max="68" value="22"></label>
+ <small>Полупрозрачная часть исчезнет после сохранения.</small>
+ <div class="pair"><button type="button" class="secondary" data-tool="cancel">Закрыть</button><button type="button" class="primary" data-tool="done">Применить</button></div>`
+  for (const button of $$('#preview [data-a]')) button.disabled = true
+  const legacy = !mask && !draft.matte && !!draft.cut
+  const submit = $('#item button:not([type])')
+  submit.disabled = true
+  box.scrollIntoView({ block: 'center' })
+  try {
+    if (legacy) {
+      const old = await imageContext(draft.cut)
+      if (!box.isConnected) return
+      box.querySelector('small').textContent =
+        'Для восстановления краёв исходного кадра сначала нажмите «Вырезать заново».'
+      await retouch(draft.cut, old, box, finish)
+    } else await retouch(draft.photo, mask || draft.matte, box, finish)
+  } catch {
+    finish()
+    toast('Не удалось открыть фото')
+  }
+  function finish(cut, layer) {
+    if (!box.isConnected) return
+    if (cut) {
+      draft.cut = cut
+      draft.view = 'cut'
+      if (!legacy) {
+        mask = layer
+        draft.matte = encodeMask(layer)
+      }
+    }
+    submit.disabled = false
+    preview()
+  }
+}
+let sessionRef
+function log(d, ids = [], ref) {
+  if (!db.items.length) return handle('add')
+  selected = ids
+  sessionRef = ref
+  const only = ids.length === 1 ? find(ids[0]) : null
+  const old = only?.sessions.find((s) => s.id === ref)
   modal(
-    'Что я носил',
-    `<p>${fmt(d)} · Выберите все вещи за этот день</p><div id="selection"></div>${btn('saveLog', 'Сохранить', 'primary full sticky')}`,
+    old ? 'Изменить носку' : 'Добавить носку',
+    `<form id="wearForm">
+ ${old ? '<h3>' + esc(only.name) + '</h3>' : ''}
+ <div class="pair">${input('Дата', 'day', d, 'type="date" max="' + today() + '" required')}${input('Сколько часов', 'hours', old?.hours || 8, 'type="number" min=".25" max="24" step="0.25" required')}</div>
+ <div class="chips presets">${[0.5, 1, 2, 4, 8, 12].map((h) => btn('duration:' + h, h === 0.5 ? '30 мин' : h + ' ч')).join('')}</div>
+ <label>Активность</label>
+ <div class="level">${Object.entries(activity)
+   .map(
+     ([k, [name, f]]) =>
+       `<label><input type="radio" name="level" value="${k}" ${k === (old?.level || 'normal') ? 'checked' : ''}><span>${name}<small>× ${String(f).replace('.', ',')}</small></span></label>`,
+   )
+   .join('')}</div>
+ <div id="impact" aria-live="polite"></div>
+ ${old ? '' : '<h3>Выберите вещи</h3><div id="selection"></div>'}
+ <button class="primary full sticky">${old ? 'Сохранить изменения' : 'Записать носку'}</button>
+ ${old ? action('deleteWear:' + only.id + ':' + ref, 'trash-2', 'Удалить отметку', 'plain red full') : ''}</form>`,
+    'wearLog',
   )
-  selection()
+  if (!old) selection()
+  $('#wearForm').oninput = impact
+  impact()
 }
 function selection() {
   $('#selection').innerHTML = cards(db.items, 'toggle', selected)
+  impact()
+}
+function impact() {
+  const f = $('#wearForm')
+  const duration = Number(f.elements.hours.value),
+    level = f.elements.level.value
+  const load = duration * activity[level][1]
+  const impact = $('#impact')
+  if (!f.elements.hours.validity.valid || !f.elements.day.validity.valid) {
+    impact.textContent = ''
+    return
+  }
+  const ready = []
+  for (const key of selected) {
+    const i = find(key)
+    const copy = { ...i, sessions: i.sessions.map((s) => ({ ...s })) }
+    try {
+      recordWear(copy, f.elements.day.value, duration, level, sessionRef)
+    } catch (e) {
+      impact.textContent = e.message
+      return
+    }
+    if (due(copy)) ready.push(i.name)
+  }
+  impact.innerHTML =
+    '<p>С учётом активности · <b>' +
+    hours(load) +
+    '</b></p>' +
+    (ready.length
+      ? '<div class="washHint"><b>Пора постирать</b><br>' + ready.map(esc).join(', ') + '</div>'
+      : '')
 }
 function laundry() {
   const group = (s, t) => {
@@ -368,7 +690,7 @@ function laundry() {
       items
         .map(
           (i) =>
-            `<div class="row"><button class="grow" data-a="status:${i.id}"><div class="thumb">${art(i)}</div><span>${esc(i.name)}<small>${since(i)} после стирки</small></span></button>${btn('set:' + i.id + ':' + { clean: 'basket', basket: 'washing', washing: 'washed' }[s], { clean: 'В корзину', basket: 'Стирать', washing: 'Постирано' }[s], 'chip')}</div>`,
+            `<div class="row"><button class="grow" data-a="status:${i.id}"><div class="thumb">${art(i)}</div><span>${esc(i.name)}<small>${hours(loadHours(i))}${i.limit ? ' из ' + hours(i.limit) : ''} · ${wearCount(since(i))}</small></span></button>${btn('set:' + i.id + ':' + { clean: 'basket', basket: 'washing', washing: 'washed' }[s], { clean: 'В корзину', basket: 'Стирать', washing: 'Постирано' }[s], 'chip')}</div>`,
         )
         .join('') +
       (s === 'clean'
@@ -376,17 +698,45 @@ function laundry() {
         : btn('batch:' + s, s === 'basket' ? 'Стирать всё' : 'Всё постирано', 'secondary full'))
     )
   }
-  const html = group('washing', 'Стирается') + group('basket', 'Корзина') + group('clean', 'Пора постирать')
+  const html = group('clean', 'Пора постирать') + group('basket', 'Корзина') + group('washing', 'Стирается')
+  const rest = db.items
+    .filter((i) => i.status === 'clean' && i.limit && !due(i))
+    .sort((a, b) => loadHours(b) / b.limit - loadHours(a) / a.limit)
   return (
     header('Стирка', round('basket', 'plus', 'В корзину', 'green')) +
     (html ||
       empty(
-        'Корзина пуста',
-        'Поместите вещи в корзину вручную или задайте в карточке вещи число носок до стирки.',
+        'Пока всё чисто',
+        'Нагрузка складывается из времени носки и активности. Вещи отправляются в корзину вручную.',
       )) +
-    '<p>Нажмите на вещь, чтобы изменить статус вручную.</p>'
+    (rest.length
+      ? '<h3>Можно ещё носить</h3>' +
+        rest
+          .map((i) =>
+            btn(
+              'detail:' + i.id,
+              '<div class="thumb">' +
+                art(i) +
+                '</div><span>' +
+                esc(i.name) +
+                '<small>' +
+                hours(loadHours(i)) +
+                ' из ' +
+                hours(i.limit) +
+                '</small><progress max="' +
+                i.limit +
+                '" value="' +
+                loadHours(i) +
+                '"></progress></span>',
+              'row grow',
+            ),
+          )
+          .join('')
+      : '') +
+    '<details><summary>Как считается стирка</summary><p>Часы носки умножаются на активность. Например, 4 часа спорта дают 10 часов нагрузки. Когда сумма достигнет порога вещи, появится подсказка. Это ориентир. При загрязнении отправьте вещь в корзину сразу, учитывайте указания на ярлыке.</p></details>'
   )
 }
+
 function collage(l, interactive = false) {
   return `<div class="canvas">${l.parts.map((p) => `<div data-part="${p.id}" class="piece ${interactive && p.id === focusPart ? 'focused' : ''}" style="left:${p.x}%;top:${p.y}%;width:${p.w}%;transform:translate(-50%,-50%) rotate(${p.a}deg)">${art(find(p.id))}</div>`).join('')}</div>`
 }
@@ -452,7 +802,7 @@ function looks() {
   )
 }
 function build(l = look('', [])) {
-  if (!db.items.length) return formItem(item('tee', palette[0]), false)
+  if (!db.items.length) return handle('add')
   draft = structuredClone(l)
   focusPart = draft.parts[0]?.id
   modal(
@@ -606,11 +956,19 @@ function calendar() {
    .join('')}${cells}</div><small>● Носил　◆ Запланировано</small></div>
  <h2>${fmt(day)}</h2>
  ${ls ? '<div class="row">' + btn('openLook:' + ls.id, collage(ls) + '<span>В планах<br>' + esc(ls.name) + '</span>', 'grow') + round('unplan', 'x', 'Убрать из плана') + '</div>' : ''}
- <div class="pair">${action('plan', 'calendar-plus', ls ? 'Сменить план' : 'План образа', 'secondary')}${day <= today() ? action('logDay', 'check', 'Что носил') : ''}</div>${cards(worn)}`
+ <div class="pair">${action('plan', 'calendar-plus', ls ? 'Сменить план' : 'План образа', 'secondary')}${day <= today() ? action('logDay', 'check', 'Что носил') : ''}</div>${worn
+   .map(
+     (i) =>
+       `<h3>${esc(i.name)}</h3>${i.sessions
+         .filter((s) => s.day === day)
+         .map((s) => sessionButton(i, s))
+         .join('')}`,
+   )
+   .join('')}`
   )
 }
 function stats() {
-  const used = db.items.filter((i) => i.worn.length).sort((a, b) => b.worn.length - a.worn.length)
+  const used = db.items.filter((i) => i.sessions.length).sort((a, b) => b.sessions.length - a.sessions.length)
   const sum = db.items.reduce((s, i) => s + i.price, 0)
   const total = db.items.length
   const days = new Set(used.flatMap((i) => i.worn))
@@ -632,9 +990,9 @@ function stats() {
            '</div><span>' +
            esc(i.name) +
            '<small>' +
-           (i.price ? money(i.price / i.worn.length) + ' за носку' : '') +
+           (i.price ? money(i.price / i.sessions.length) + ' за носку' : '') +
            '</small></span><b>× ' +
-           i.worn.length +
+           i.sessions.length +
            '</b>',
          'row grow',
        ),
@@ -651,9 +1009,9 @@ function settings() {
     `<p>Данные хранятся на устройстве. Перед удалением приложения или сменой телефона сохраните копию. Она содержит фотографии и историю в открытом виде.</p>
  ${action('backup', 'download', 'Сохранить копию', 'primary full')}
  <label class="secondary full">${icon('upload')} Восстановить из файла<input hidden id="restore" type="file" accept="application/json,.json"></label>
- ${db.demo ? action('demo', 'closet', 'Начать свой шкаф', 'secondary full') : ''}
- <h3>Значки на вещах</h3><p>Галочка — носил сегодня. Машинка — в корзине. Капля — стирается или пора стирать. Отметка за день учитывается один раз. В день стирки все носки считаются до неё.</p>
- <p>Шкаф · 1.0 · Manrope, Lucide</p>`,
+ <h3>Личные данные</h3><p>Фото обрабатываются на этом устройстве. Для прогноза отправляются только город или округлённые координаты в Open-Meteo. Место хранится отдельно от копии.</p>
+ ${action('location', 'cloud-sun', 'Настройки погоды', 'secondary full')}
+ <p>Шкаф · 2.0 · Manrope, Lucide, Three.js, U²-Net и ONNX Runtime</p>`,
   )
 }
 function backup() {
@@ -692,34 +1050,69 @@ function handle(a, k, v) {
     case 'cat':
       cat = +k
       return render()
-    case 'demo':
-      return confirmBox(
-        'Начать свой шкаф?',
-        'Все демонстрационные вещи, образы и отметки будут удалены.',
-        'reset',
-        'Начать',
-      )
-    case 'reset':
-      return commit(
-        () => {
-          db = blank()
-          cat = 0
-        },
-        'Шкаф готов',
-        () => navigate(0),
-      )
+    case 'weather':
+      return forecastSheet()
+    case 'location':
+      return settingsWeather()
+    case 'reloadWeather':
+      return refreshForecast(place, true)
+    case 'locate':
+      return refreshForecast({ auto: true }, true)
+    case 'town':
+      return refreshForecast(towns[+k], true)
+    case 'forgetWeather':
+      weatherGeneration++
+      weatherBusy = false
+      place = sky = null
+      weatherError = ''
+      try {
+        localStorage.removeItem('forecast')
+      } catch {}
+      return navigate(0)
+    case 'newForWeather':
+      return formItem(item('tee'), false)
+    case 'weatherLook': {
+      if (!freshSky()) return settingsWeather()
+      const ids = outfitFor(db.items, sky)
+        .map((r) => r.pick?.id)
+        .filter(Boolean)
+      return build(look('По погоде · ' + fmt(today()), ids))
+    }
     case 'search':
       filter = { text: '', status: 'Все', season: 'Любой' }
       return search()
-    case 'add': {
-      const s = k
-        ? ['tee', 'pants', 'shoe'][+k]
-        : Object.keys(styles).find((x) => styles[x][1] === categories[cat]) || 'tee'
-      return formItem(item(s, palette[0]), false)
+    case 'add':
+    case 'shoot':
+    case 'pick': {
+      const preset =
+        i ||
+        (cat
+          ? db.items.find(
+              (x) =>
+                shelfName(x) ===
+                [...new Set(db.items.map(shelfName))].sort((a, b) => a.localeCompare(b, 'ru'))[cat - 1],
+            )
+          : null)
+      const row = item(preset?.style || 'tee')
+      if (preset) row.customType = preset.customType
+      formItem(row, false, !!preset)
+      if (a !== 'add') $(a === 'shoot' ? '#camera' : '#gallery').click()
+      return
+    }
+    case 'touchup':
+      return brush()
+    case 'recut':
+    case 'regenerate': {
+      const [head, b64] = draft.photo.split(',')
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+      return processPhoto(new File([bytes], 'photo.jpg', { type: head.split(':')[1].split(';')[0] })).catch(
+        () => toast('Не удалось обработать фото'),
+      )
     }
     case 'edit':
       return formItem(i, true)
     case 'display':
+      if (k === 'cut' && !draft.cut) return handle('recut')
       draft.view = k
       return preview()
     case 'color':
@@ -729,6 +1122,8 @@ function handle(a, k, v) {
     case 'noPhoto':
       draft.photo = ''
       draft.cut = ''
+      draft.matte = ''
+      mask = null
       draft.view = 'shape'
       return mode === 'editor' ? preview() : paintBoard()
     case 'detail':
@@ -746,22 +1141,26 @@ function handle(a, k, v) {
         'remove:' + k,
       )
     case 'remove':
-      return commit(() => removeItem(db, k), 'Вещь удалена')
+      return commit(() => {
+        removeItem(db, k)
+        cat = 0
+      }, 'Вещь удалена')
     case 'wear':
-      return commit(
-        () => toggleWear(i, today()),
-        i.worn.includes(today()) ? 'Носка отменена' : 'Отмечено за сегодня',
-      )
+      return log(today(), [i.id])
+    case 'editWear':
+      return log(i.sessions.find((s) => s.id === v).day, [i.id], v)
+    case 'deleteWear':
+      return confirmBox('Удалить отметку?', 'Нагрузка будет пересчитана.', 'removeWear:' + k + ':' + v)
+    case 'removeWear':
+      return commit(() => removeWear(i, v), 'Отметка удалена')
+    case 'duration':
+      $('#wearForm').elements.hours.value = k
+      return impact()
     case 'log':
-      return db.items.length ? log(today()) : handle('add')
+      return log(today())
     case 'toggle':
       toggle(selected, k)
       return selection()
-    case 'saveLog':
-      return commit(() => {
-        for (const row of db.items)
-          if (row.worn.includes(stageDay) !== selected.includes(row.id)) toggleWear(row, stageDay)
-      }, 'Записано в календарь')
     case 'status':
       return status(i)
     case 'set':
@@ -813,12 +1212,10 @@ function handle(a, k, v) {
     case 'openLook':
       return showLook(l)
     case 'wearLook':
-      return log(today(), [
-        ...new Set([
-          ...db.items.filter((x) => x.worn.includes(today())).map((x) => x.id),
-          ...l.parts.map((x) => x.id),
-        ]),
-      ])
+      return log(
+        today(),
+        l.parts.map((x) => x.id),
+      )
     case 'delLook':
       return confirmBox(
         'Удалить образ?',
@@ -910,7 +1307,7 @@ document.addEventListener('change', async (e) => {
   target.value = ''
   try {
     if (target.id === 'restore') {
-      const data = validate(JSON.parse(await file.text()))
+      const data = upgrade(JSON.parse(await file.text()))
       if (!target.isConnected) return
       draft = data
       return confirmBox(
@@ -920,16 +1317,13 @@ document.addEventListener('change', async (e) => {
         'Восстановить',
       )
     }
+    if (mode === 'editor') return await processPhoto(file)
     const submit = target.form.querySelector('button:not([type])')
     submit.disabled = true
     try {
-      const data = await readPhoto(file)
-      if (!target.isConnected) return
-      if (mode === 'editor') {
-        Object.assign(draft, data)
-        preview()
-      } else {
-        draft.photo = data.photo
+      const { photo } = await readPhoto(file, false)
+      if (target.isConnected) {
+        draft.photo = photo
         paintBoard()
       }
     } finally {
@@ -948,12 +1342,23 @@ document.addEventListener('submit', (e) => {
   const form = e.target,
     f = Object.fromEntries(new FormData(form))
   const key = form.id
+  if (key === 'city') return findTown(f.city)
+  if (key === 'wearForm') {
+    if (!selected.length) return toast('Выберите вещи')
+    return commit(() => {
+      for (const key of selected) recordWear(find(key), f.day, Number(f.hours), f.level, sessionRef)
+    }, 'Записано в календарь')
+  }
   if (key === 'item') {
+    if (form.querySelector('button:not([type])').disabled) return
+    if (!f.style) return toast('Выберите тип вещи')
     const row = {
       ...draft,
       ...f,
       name: f.name.trim() || styles[f.style][0],
-      stripe: !!f.stripe,
+      customType: f.customType.trim(),
+      warmth: Number(f.warmth),
+      waterproof: !!f.waterproof,
       price: Number(f.price),
       limit: Number(f.limit),
     }
@@ -961,7 +1366,6 @@ document.addEventListener('submit', (e) => {
       () => {
         if (editing) db.items[db.items.findIndex((i) => i.id === row.id)] = row
         else {
-          if (db.demo) db = blank()
           db.items.unshift(row)
         }
         cat = 0
@@ -1009,8 +1413,12 @@ sheet.addEventListener('cancel', (e) => {
   close()
 })
 try {
-  db = validate((await openDB()) ?? sample())
+  const saved = await openDB()
+  const legacy = saved?.version === 1
+  db = upgrade(saved ?? blank())
+  if (legacy) await save(db)
   render()
+  refreshIfNeeded()
 } catch (e) {
   console.error(e)
   main.innerHTML =

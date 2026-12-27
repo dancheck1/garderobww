@@ -97,5 +97,8 @@ export const icons = {
     '<line x1="2" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="22"/><path d="m20 16-4-4 4-4"/><path d="m4 8 4 4-4 4"/><path d="m16 4-4 4-4-4"/><path d="m8 20 4-4 4 4"/>',
   list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
   closet: '<rect x="3" y="2" width="18" height="18" rx="2"/><path d="M12 2v18M6 20v2m12-2v2M9 10v2m6-2v2"/>',
+  moon: '<path d="M20.5 13.6A9 9 0 0 1 10.4 3.5a8.8 8.8 0 1 0 10.1 10.1Z"/>',
+  cloud: '<path d="M7 18a6 6 0 1 1 6-8h4a4 4 0 0 1 0 8Z"/>',
+  lightning: '<path d="M5 16a6 6 0 1 1 8-8h4a4 4 0 0 1 1 8M12 12l-3 5h5l-3 5"/>',
   hanger: '<path d="M9.5 7a2.5 2.5 0 1 1 4.5 1.5l-2 2v1L2 17v2h20v-2l-10-5.5"/>',
 }

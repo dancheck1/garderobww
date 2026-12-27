@@ -1,20 +1,41 @@
 // Each garment has its own cloth gradients, so several colours can share a shelf.
+// Name, outfit slot, shelf label, suggested weighted hours, warmth (1 to 5)
 export const styles = {
-  tee: ['Футболка', 'Верх'],
-  shirt: ['Рубашка', 'Верх'],
-  knit: ['Свитер', 'Верх'],
-  jacket: ['Куртка', 'Верхняя одежда'],
-  coat: ['Пальто', 'Верхняя одежда'],
-  pants: ['Брюки', 'Низ'],
-  jeans: ['Джинсы', 'Низ'],
-  skirt: ['Юбка', 'Низ'],
-  shorts: ['Шорты', 'Низ'],
-  dress: ['Платье', 'Платья'],
-  shoe: ['Кроссовки', 'Обувь'],
-  boot: ['Ботинки', 'Обувь'],
-  bag: ['Сумка', 'Аксессуары'],
-  hat: ['Кепка', 'Аксессуары'],
-  other: ['Другое', 'Аксессуары'],
+  tee: ['Футболка', 'Верх', 'Футболки', 8, 1],
+  shirt: ['Рубашка', 'Верх', 'Рубашки', 16, 2],
+  jumper: ['Джемпер', 'Верх', 'Джемперы', 32, 3],
+  knit: ['Свитер', 'Верх', 'Свитеры', 40, 4],
+  hoodie: ['Худи', 'Верх', 'Худи', 32, 3],
+  sweat: ['Свитшот', 'Верх', 'Свитшоты', 32, 3],
+  polo: ['Поло', 'Верх', 'Поло', 12, 2],
+  tank: ['Майка', 'Верх', 'Майки', 8, 1],
+  long: ['Лонгслив', 'Верх', 'Лонгсливы', 16, 2],
+  cardigan: ['Кардиган', 'Верх', 'Кардиганы', 40, 4],
+  blouse: ['Блузка', 'Верх', 'Блузки', 16, 2],
+  jacket: ['Куртка', 'Верхняя одежда', 'Куртки', 120, 4],
+  windbreaker: ['Ветровка', 'Верхняя одежда', 'Ветровки', 80, 2],
+  coat: ['Пальто', 'Верхняя одежда', 'Пальто', 0, 4],
+  down: ['Пуховик', 'Верхняя одежда', 'Пуховики', 0, 5],
+  blazer: ['Пиджак', 'Верхняя одежда', 'Пиджаки', 0, 2],
+  pants: ['Брюки', 'Низ', 'Брюки', 40, 3],
+  jeans: ['Джинсы', 'Низ', 'Джинсы', 64, 3],
+  skirt: ['Юбка', 'Низ', 'Юбки', 32, 2],
+  shorts: ['Шорты', 'Низ', 'Шорты', 24, 1],
+  jogger: ['Спортивные брюки', 'Низ', 'Спортивные брюки', 24, 3],
+  dress: ['Платье', 'Платья', 'Платья', 16, 2],
+  shoe: ['Кроссовки', 'Обувь', 'Кроссовки', 0, 2],
+  sneaker: ['Кеды', 'Обувь', 'Кеды', 0, 2],
+  loafer: ['Туфли', 'Обувь', 'Туфли', 0, 2],
+  sandal: ['Сандалии', 'Обувь', 'Сандалии', 0, 1],
+  boot: ['Ботинки', 'Обувь', 'Ботинки', 0, 4],
+  highboot: ['Сапоги', 'Обувь', 'Сапоги', 0, 4],
+  underwear: ['Бельё', 'Бельё', 'Бельё', 8, 1],
+  socks: ['Носки', 'Бельё', 'Носки', 8, 2],
+  bag: ['Сумка', 'Аксессуары', 'Сумки', 0, 1],
+  hat: ['Кепка', 'Аксессуары', 'Кепки', 0, 1],
+  cap: ['Шапка', 'Аксессуары', 'Шапки', 64, 4],
+  scarf: ['Шарф', 'Аксессуары', 'Шарфы', 64, 4],
+  other: ['Другое', 'Аксессуары', 'Другое', 0, 2],
 }
 export const palette = [
   '#fcf9ef',
@@ -34,6 +55,22 @@ export const palette = [
 ]
 let serial = 0
 export function drawing({ style: s, color: c, stripe }, hang = false) {
+  s =
+    {
+      jumper: 'knit',
+      long: 'knit',
+      hoodie: 'knit',
+      cardigan: 'knit',
+      sweat: 'knit',
+      polo: 'shirt',
+      blouse: 'shirt',
+      tank: 'tee',
+      windbreaker: 'jacket',
+      blazer: 'jacket',
+      down: 'jacket',
+      jogger: 'pants',
+      highboot: 'boot',
+    }[s] || s
   const n = 'u' + ++serial,
     id = (k) => 'url(#' + n + k + ')'
   const top = ['tee', 'knit', 'shirt', 'jacket', 'coat', 'dress'].includes(s)
@@ -154,7 +191,23 @@ export function drawing({ style: s, color: c, stripe }, hang = false) {
       mirror(line('M36 54v22', 6, 0.35) + dot(36, 74, 2.4, '#edc576')) +
       line('M18 60h84M14 117h92') +
       path('M53 88h14v4H53Z', '#d4b377')
-  } else if (s === 'hat' || s === 'other') {
+  } else if (s === 'cap') {
+    out +=
+      cloth('M20 92V79C20 16 100 16 100 79V92Z') +
+      cloth('M16 82H104V106H16Z') +
+      line('M60 39V82M55 39Q32 47 33 82M65 39Q88 47 87 82')
+  } else if (s === 'other') {
+    out += cloth('M30 50L60 23L90 50V118H30Z') + dot(60, 47, 5) + line('M40 77H80M40 86H67')
+  } else if (s === 'socks') {
+    out +=
+      cloth('M46 29H74V88L36 119Q13 123 15 102L46 78Z') +
+      cloth('M76 37H103V96L65 127Q42 131 44 110L76 86Z') +
+      line('M46 41H74M76 49H103')
+  } else if (s === 'scarf') {
+    out += cloth('M27 29H87V115H59V55H55V125H27Z') + line('M27 43H87M27 113H55M59 103H87')
+  } else if (s === 'underwear') {
+    out += cloth('M12 48H108L102 104H66L60 84L54 104H18Z') + line('M13 60H107M49 60Q60 90 71 60')
+  } else if (s === 'hat') {
     out +=
       cloth('M18 93Q16 36 62 39Q97 41 103 99L46 104Z') +
       cloth('M18 92Q45 89 74 105Q38 126 2 108Z') +

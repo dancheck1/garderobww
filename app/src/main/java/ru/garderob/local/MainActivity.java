@@ -1,6 +1,8 @@
 package ru.garderob.local;
 
 import android.app.Activity;
+import android.Manifest;
+import android.content.pm.PackageManager;
 import android.app.AlertDialog;
 import android.util.Log;
 import android.content.ClipData;
@@ -24,6 +26,23 @@ public final class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> chooser;
     private String pending;
+    private static final int LOCATION = 4;
+    private GeolocationPermissions.Callback permission;
+    private String requestingOrigin;
+
+    private static boolean isWeather(Uri uri) {
+        if (!"https".equals(uri.getScheme()) || uri.getPort() != -1) return false;
+        return ("api.open-meteo.com".equals(uri.getHost()) && "/v1/forecast".equals(uri.getPath()))
+            || ("geocoding-api.open-meteo.com".equals(uri.getHost()) && "/v1/search".equals(uri.getPath()));
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        super.onRequestPermissionsResult(code,names,results);
+        if (code == LOCATION && permission != null) {
+            permission.invoke(requestingOrigin, results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED,false);
+            permission = null;
+        }
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -42,7 +61,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        settings.setBlockNetworkLoads(true);
+        settings.setGeolocationEnabled(true);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 root.removeView(view);
@@ -69,16 +88,19 @@ public final class MainActivity extends Activity {
                 return true;
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView w, WebResourceRequest r) {
+                if (!r.isForMainFrame() && "GET".equals(r.getMethod()) && isWeather(r.getUrl())) return null;
                 String url = r.getUrl().toString();
                 if (url.startsWith(ORIGIN)) {
                     String path = url.substring(ORIGIN.length());
-                    if (path.matches("[A-Za-z0-9_-]+\\.(html|js|css|woff2|txt)")) {
-                        String type = path.endsWith(".js") ? "application/javascript" :
+                    if (path.matches("[A-Za-z0-9_-]+\\.(html|js|css|woff2|txt|wasm|onnx)")) {
+                        String type = path.endsWith(".wasm") ? "application/wasm" :
+                                path.endsWith(".onnx") ? "application/octet-stream" :
+                                path.endsWith(".js") ? "application/javascript" :
                                 path.endsWith(".css") ? "text/css" :
                                 path.endsWith(".woff2") ? "font/woff2" :
                                 path.endsWith(".html") ? "text/html" : "text/plain";
                         try {
-                            return new WebResourceResponse(type, type.startsWith("font") ? null : "UTF-8",
+                            return new WebResourceResponse(type, type.startsWith("font") || path.endsWith(".onnx") || path.endsWith(".wasm") ? null : "UTF-8",
                                     getAssets().open(path));
                         } catch (IOException ignored) { }
                     }
@@ -87,6 +109,18 @@ public final class MainActivity extends Activity {
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
+                if (!ORIGIN.equals(origin) && !ORIGIN.equals(origin+"/")) {
+                    cb.invoke(origin,false,false);
+                } else if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED) {
+                    cb.invoke(origin,true,false);
+                } else if (permission == null) {
+                    permission = cb;
+                    requestingOrigin = origin;
+                    requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION);
+                } else cb.invoke(origin,false,false);
+            }
+            @Override public void onGeolocationPermissionsHidePrompt() { permission = null; }
             @Override public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (chooser != null) chooser.onReceiveValue(null);
                 chooser = cb;

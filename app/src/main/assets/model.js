@@ -8,22 +8,26 @@ export function dateKey(d = new Date()) {
   ].join('-')
 }
 export function blank() {
-  return { version: 1, demo: false, items: [], looks: [], plans: {}, boards: [], wishes: [] }
+  return { version: 2, items: [], looks: [], plans: {}, boards: [], wishes: [] }
 }
-export function item(style, color, name = styles[style][0]) {
+export const shelfName = (i) => i.customType || styles[i.style][2]
+export function item(style, color = palette[0], name = styles[style][0]) {
   return {
     id: id(),
     name,
     style,
     color,
-    brand: '',
+    customType: '',
     size: '',
     material: '',
     season: 'Любой',
     price: 0,
     notes: '',
-    limit: ['tee', 'shirt'].includes(style) ? 2 : 0,
+    limit: styles[style][3],
+    warmth: styles[style][4],
+    waterproof: false,
     worn: [],
+    sessions: [],
     washes: [],
     status: 'clean',
     fav: false,
@@ -33,76 +37,81 @@ export function item(style, color, name = styles[style][0]) {
     view: 'shape',
   }
 }
+export const activity = {
+  low: ['Спокойно', 0.65],
+  normal: ['Обычно', 1],
+  high: ['Активно', 1.6],
+  sport: ['Спорт', 2.5],
+}
 export const lastWash = (i) => i.washes.at(-1) || ''
-export const since = (i) => i.worn.filter((d) => d > lastWash(i)).length
-export const due = (i) => !!i.limit && since(i) >= i.limit
-export function toggleWear(i, day) {
-  if (day > dateKey()) throw Error('Для будущих дат запланируйте образ')
-  if (i.worn.includes(day)) i.worn = i.worn.filter((d) => day !== d)
-  else i.worn.push(day)
-  i.worn.sort()
+export const currentSessions = (i) => i.sessions.filter((s) => !s.washed && s.day >= lastWash(i))
+export const since = (i) => currentSessions(i).length
+export const loadHours = (i) => currentSessions(i).reduce((sum, s) => sum + s.hours * activity[s.level][1], 0)
+export const due = (i) => !!i.limit && loadHours(i) >= i.limit
+export function recordWear(i, day, hours, level, ref) {
+  if (!validDay(day) || day > dateKey()) throw Error('Для будущих дат запланируйте образ')
+  if (!Number.isFinite(hours) || hours < 0.25 || hours > 24 || !Object.hasOwn(activity, level))
+    throw Error('Укажите длительность от 15 минут до суток')
+  const old = ref && i.sessions.find((s) => s.id === ref)
+  const duration = i.sessions.filter((s) => s.day === day && s !== old).reduce((a, s) => a + s.hours, 0)
+  if (duration + hours > 24) throw Error('У вещи уже есть отметки. За сутки можно указать до 24 часов.')
+  const row = {
+    id: old?.id || id(),
+    day,
+    hours,
+    level,
+    washed: day < lastWash(i) || (day === old?.day && !!old.washed),
+  }
+  if (old) Object.assign(old, row, { estimated: false })
+  else i.sessions.push(row)
+  syncDays(i)
+}
+function syncDays(i) {
+  i.sessions.sort((a, b) => a.day.localeCompare(b.day))
+  i.worn = [...new Set(i.sessions.map((s) => s.day))]
+}
+export function removeWear(i, ref) {
+  i.sessions = i.sessions.filter((s) => s.id !== ref)
+  syncDays(i)
 }
 export function changeStatus(i, status) {
   if (status === 'washed') {
-    if (!i.washes.includes(dateKey())) i.washes.push(dateKey())
+    i.washes.push(dateKey())
+    for (const s of i.sessions) s.washed = true
     status = 'clean'
   }
   i.status = status
 }
-export function sample() {
-  const db = blank()
-  db.demo = true
-  const days = (n) => {
-    let d = new Date()
-    d.setDate(d.getDate() - n)
-    return dateKey(d)
+function validDay(d) {
+  return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && dateKey(new Date(d + 'T12:00')) === d
+}
+export function upgrade(db) {
+  if (db?.version !== 1) return validate(db)
+  // Only v1's built-in example had demo=true. Preserve user-created boards and wish lists.
+  if (db.demo === true) {
+    // A user could have replaced the picture on an example in v1.
+    for (const i of db.items) {
+      if (!i.photo && !i.cut) removeItem(db, i.id)
+    }
   }
-  db.items = [
-    ['tee', 0, 'Белая футболка'],
-    ['shirt', 8, 'Голубая рубашка'],
-    ['knit', 0, 'Джемпер в полоску'],
-    ['jacket', 6, 'Куртка цвета хаки'],
-    ['jeans', 9, 'Джинсы прямые'],
-    ['pants', 1, 'Льняные брюки'],
-    ['skirt', 13, 'Юбка плиссе'],
-    ['shorts', 7, 'Шорты'],
-    ['shoe', 0, 'Кеды'],
-    ['bag', 2, 'Кожаная сумка'],
-    ['boot', 13, 'Ботинки'],
-    ['hat', 7, 'Кепка'],
-  ].map(([style, p, n], idx) => {
-    let i = item(style, palette[p], n)
-    i.size = [8, 10].includes(idx) ? '40' : 'M'
-    i.material = [
-      '100% хлопок',
-      '75% хлопок, 25% лён',
-      'Шерсть',
-      'Хлопок',
-      '98% хлопок, 2% эластан',
-      'Лён',
-      'Вискоза',
-      'Хлопок',
-      'Текстиль',
-      'Кожа',
-      'Кожа',
-      'Хлопок',
-    ][idx]
-    i.stripe = idx === 2
-    i.worn = idx % 3 === 0 ? [] : [days(idx + 4), days(idx % 4)]
-    if (idx === 1 || idx === 7) i.status = 'basket'
-    return i
-  })
-  db.looks = [
-    look(
-      'На прогулку',
-      [0, 4, 8, 11].map((k) => db.items[k].id),
-    ),
-    look(
-      'В город',
-      [2, 5, 9, 10].map((k) => db.items[k].id),
-    ),
-  ]
-  return db
+  for (const i of db.items) {
+    i.sessions = i.worn.map((day) => ({
+      id: id(),
+      day,
+      hours: 8,
+      level: 'normal',
+      washed: day <= lastWash(i),
+      estimated: true,
+    }))
+    i.limit = i.limit * 8
+    i.warmth = styles[i.style][4]
+    i.waterproof = false
+    i.customType = ''
+    delete i.brand
+  }
+  delete db.demo
+  db.version = 2
+  return validate(db)
 }
 export function look(name, ids) {
   return {
@@ -163,12 +172,7 @@ export function validate(data) {
   const date = (d) => string(d) && /^\d{4}-\d{2}-\d{2}$/.test(d) && dateKey(new Date(d + 'T12:00')) === d
   const image = (x) =>
     x === '' || (string(x) && /^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(x))
-  assert(
-    data?.version === 1 &&
-      typeof data.demo === 'boolean' &&
-      data.plans &&
-      Object.getPrototypeOf(data.plans) === Object.prototype,
-  )
+  assert(data?.version === 2 && data.plans && Object.getPrototypeOf(data.plans) === Object.prototype)
   const seen = new Set()
   for (const rows of [data.items, data.looks, data.boards, data.wishes]) {
     assert(Array.isArray(rows))
@@ -179,16 +183,39 @@ export function validate(data) {
   }
   for (const i of data.items) {
     assert(
-      Object.hasOwn(styles, i.style) &&
+      string(i.style) &&
+        Object.hasOwn(styles, i.style) &&
+        string(i.color) &&
         /^#[0-9a-f]{6}$/i.test(i.color) &&
         ['clean', 'basket', 'washing'].includes(i.status),
     )
     assert(
-      [i.notes, i.brand, i.size, i.material, i.season].every(string) &&
+      [i.notes, i.customType, i.size, i.material, i.season].every(string) &&
         [i.price, i.limit].every((x) => Number.isFinite(x) && x >= 0),
     )
-    assert(image(i.photo) && image(i.cut) && ['photo', 'shape', 'cut'].includes(i.view))
-    for (const ds of [i.worn, i.washes]) assert(list(ds) && ds.every(date) && new Set(ds).size === ds.length)
+    assert(
+      image(i.photo) && image(i.cut) && image(i.matte ?? '') && ['photo', 'shape', 'cut'].includes(i.view),
+    )
+    for (const ds of [i.worn, i.washes]) assert(list(ds) && ds.every(date))
+    assert(typeof i.waterproof === 'boolean' && Number.isInteger(i.warmth) && i.warmth >= 1 && i.warmth <= 5)
+    assert(Array.isArray(i.sessions))
+    for (const s of i.sessions) {
+      assert(
+        string(s.id) &&
+          /^[a-f0-9-]{36}$/.test(s.id) &&
+          !seen.has(s.id) &&
+          date(s.day) &&
+          Number.isFinite(s.hours) &&
+          s.hours >= 0.25 &&
+          s.hours <= 24 &&
+          string(s.level) &&
+          Object.hasOwn(activity, s.level) &&
+          typeof s.washed === 'boolean',
+      )
+      seen.add(s.id)
+    }
+    delete i.brand
+    syncDays(i)
   }
   const hasItem = (k) => data.items.some((i) => i.id === k),
     hasLook = (k) => data.looks.some((i) => i.id === k)
