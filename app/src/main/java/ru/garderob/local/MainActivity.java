@@ -1,6 +1,8 @@
 package ru.garderob.local;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.util.Log;
 import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Color;
@@ -42,6 +44,27 @@ public final class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setBlockNetworkLoads(true);
         web.setWebViewClient(new WebViewClient() {
+            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                root.removeView(view);
+                view.destroy();
+                web = null;
+                if (!isFinishing() && !isDestroyed()) {
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Окно приложения закрылось")
+                            .setMessage("Попробуйте открыть шкаф заново. Если ошибка повторится, обновите Android System WebView. Не очищайте данные приложения.")
+                            .setPositiveButton("Открыть заново", (dialog, button) -> recreate())
+                            .setNegativeButton("Выйти", (dialog, button) -> finish())
+                            .setCancelable(false)
+                            .show();
+                }
+                return true;
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                if ((ORIGIN+"index.html").equals(url)) {
+                    view.evaluateJavascript("document.querySelector('main h1') !== null",
+                            ready -> Log.i("Garderob","Home rendered: " + ready));
+                }
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
                 return true;
             }
@@ -131,6 +154,7 @@ public final class MainActivity extends Activity {
         }
     }
     @Override public void onBackPressed() {
+        if (web == null) { finish(); return; }
         web.evaluateJavascript("window.goBack && window.goBack()", handled -> {
             if (!"true".equals(handled)) finish();
         });
