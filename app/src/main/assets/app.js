@@ -2,8 +2,10 @@ import { styles, palette, drawing } from './art.js'
 import { icons } from './icons.js'
 import { openDB, save } from './storage.js'
 import { cities, forecast, locate, skyNames, outfitFor } from './weather.js'
+import { attachPicker } from './picker.js'
+import { showStudio } from './studio.js'
 import { showSky } from './sky.js'
-import { readPhoto, imageContext, retouch, encodeMask } from './photo.js'
+import { readPhoto, fabricColor, guessTypes, imageContext, retouch, encodeMask } from './photo.js'
 import {
   id,
   dateKey,
@@ -36,6 +38,7 @@ const tabs = [
   ['calendar-days', 'Календарь'],
   ['washing-machine', 'Стирка'],
   ['chart-no-axes-column', 'Итоги'],
+  ['sparkles', 'Идеи'],
 ]
 const statuses = { clean: 'В шкафу', basket: 'В корзине', washing: 'Стирается' }
 const wearCount = (n) =>
@@ -112,6 +115,11 @@ function modal(title, body, kind = '') {
   if (kind === 'weather') redrawSky()
 }
 function close() {
+  if (mode === 'editor') {
+    setGuesses = null
+    mask = null
+    photoJob++
+  }
   document.body.append($('#toast'))
   sheet.close()
   sheet.innerHTML = ''
@@ -350,17 +358,9 @@ function closet() {
       weatherCard() +
       `
  <div class="first">
- <div class="hangerArt">
- <svg viewBox="0 0 220 145" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
- <circle cx="110" cy="72" r="68" fill="#efeffa"/>
- <path d="M37 33V21H51M169 21H183V33M183 112V124H169M51 124H37V112" stroke="#958ec6" stroke-width="2.4"/>
- <path d="M98 54a12 12 0 1 1 19 10q-7 5-7 11" stroke="#484265" stroke-width="4"/>
- <path d="M110 73Q101 73 91 79L54 99Q46 106 58 108H162Q174 106 166 99L129 79Q119 73 110 73Z" fill="#fafaff" stroke="#484265" stroke-width="4"/>
- <path d="M87 90L68 100" stroke="#cbc7eb" stroke-width="4"/>
- <path d="M152 32q0 12 12 12-12 0-12 12 0-12-12-12 12 0 12-12M65 55q0 8 8 8-8 0-8 8 0-8-8-8 8 0 8-8" fill="#8f84cc" stroke="#8f84cc" stroke-width="2"/>
- </svg></div>
+ <div class="studio hangerArt" aria-hidden="true">${icon('hanger', 76)}</div>
  <h2>Добавьте первую вещь</h2>
- <p>Сделайте фото и выберите тип вещи. Каждому типу мы отведём свою полку.</p>
+ <p>Сделайте фото. Шкаф подскажет тип вещи, а вы подтвердите выбор.</p>
  <div class="firstActions">${action('shoot', 'camera', 'Сфотографировать', 'primary full')}${action('pick', 'image', 'Выбрать из галереи', 'secondary full')}</div>
  ${btn('add', 'Добавить без фото', 'textlink')}</div>`
     )
@@ -385,19 +385,35 @@ function closet() {
   )
 }
 
+// Separate placeholder. Outfit logic is owned by the looks feature.
+function recommendations() {
+  return (
+    header('Рекомендации') +
+    `<section class="coming">
+ <div class="studio" aria-hidden="true">${icon('sparkles', 72)}</div>
+ <span>Скоро</span>
+ <h2>Идеи для вашего шкафа</h2>
+ <p>Здесь появятся рекомендации на основе ваших вещей.</p>
+ ${action('tab:0', 'closet', 'Вернуться в шкаф', 'secondary')}
+ </section>`
+  )
+}
 function render() {
-  main.innerHTML = [closet, looks, calendar, laundry, stats][tab]()
+  main.innerHTML = [closet, looks, calendar, laundry, stats, recommendations][tab]()
   const count = db.items.filter((i) => i.status !== 'clean' || due(i)).length
   redrawSky()
+  showStudio($('main .studio'), tab === 5 ? 'ideas' : 'hanger')
   $('nav').innerHTML = tabs
     .map(([ic, t], k) =>
       btn(
         'tab:' + k,
         icon(ic, 23) + t + (k === 3 && count ? '<b>' + count + '</b>' : ''),
         tab === k ? 'active' : '',
+        k === 5 ? 'Рекомендации' : t,
       ),
     )
     .join('')
+  $('nav .active')?.setAttribute('aria-current', 'page')
   $('.chips .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 function search() {
@@ -503,7 +519,8 @@ function photoInput() {
   return `<div class="pair"><label class="secondary">${icon('camera', 18)} Камера<input hidden type="file" accept="image/*" capture="environment" id="camera"></label>
  <label class="secondary">${icon('image', 18)} Галерея<input hidden type="file" accept="image/*" id="gallery"></label></div>`
 }
-let mask,
+let setGuesses,
+  mask,
   photoJob = 0
 function formItem(i, isEdit, preset = false) {
   draft = { ...i }
@@ -515,12 +532,15 @@ function formItem(i, isEdit, preset = false) {
     isEdit ? 'Изменить вещь' : 'Новая вещь',
     `<form id="item">
  <div id="preview"></div>${photoInput()}
- ${select('Тип вещи', 'style', { '': 'Выберите тип', ...Object.fromEntries(Object.entries(styles).map(([k, a]) => [k, a[0]])) }, chosen ? i.style : '')}
+ <div id="guesses" aria-live="polite"></div>
+ <input type="hidden" name="style" value="${chosen ? i.style : ''}">
+ <label for="chooseType">Тип вещи</label>
+ <button type="button" aria-haspopup="dialog" id="chooseType"></button>
  ${input('Своя полка · необязательно', 'customType', i.customType, 'placeholder="Например, офисные рубашки" maxlength="50"')}
  ${input('Название', 'name', isEdit ? i.name : '', 'placeholder="Например, белая в полоску"')}
  <div class="pair">${input('Размер', 'size', i.size, 'placeholder="M, 46, 32/34"')}${select('Сезон', 'season', opts(seasons), i.season)}</div>
  ${input('Состав', 'material', i.material, 'placeholder="95% хлопок, 5% эластан"')}
- <label>Цвет</label><div class="colors">${palette.map((c) => btn('color:' + c, '<i style="background:' + c + '"></i>', c === i.color ? 'pick' : '', c)).join('')}<input type="color" aria-label="Свой цвет" name="color" value="${i.color}"></div>
+ <div class="colorTitle"><label>Цвет</label><div id="sample"></div></div><div class="colors">${palette.map((c) => btn('color:' + c, '<i style="background:' + c + '"></i>', c === i.color ? 'pick' : '', c)).join('')}<input type="color" aria-label="Свой цвет" name="color" value="${i.color}"></div>
  <h3>Для подбора по погоде</h3>
  ${select('Насколько тёплая вещь', 'warmth', { 1: 'Лёгкая', 2: 'Умеренно лёгкая', 3: 'Средняя', 4: 'Тёплая', 5: 'Очень тёплая' }, String(i.warmth))}
  <label class="tick"><input type="checkbox" name="waterproof" ${i.waterproof ? 'checked' : ''}> Защищает от дождя</label>
@@ -533,13 +553,28 @@ function formItem(i, isEdit, preset = false) {
   )
   preview()
   const form = $('#item')
-  form.elements.style.required = true
+  setGuesses = attachPicker(form, db.items, icon)
+  if (i.cut) {
+    imageContext(i.cut)
+      .then((layer) => {
+        if (form.isConnected && !mask && draft.cut === i.cut) colorHint(layer)
+      })
+      .catch(() => {})
+  }
+  const customized = new Set()
+  for (const [name, index] of [
+    ['warmth', 4],
+    ['limit', 3],
+  ]) {
+    if (isEdit && i[name] !== styles[i.style][index]) customized.add(name)
+  }
   form.oninput = (e) => {
     const t = e.target
+    if (['limit', 'warmth'].includes(t.name)) customized.add(t.name)
     if (t.name === 'style' && t.value) {
       draft.style = t.value
-      form.elements.limit.value = styles[t.value][3]
-      form.elements.warmth.value = styles[t.value][4]
+      if (!customized.has('limit')) form.elements.limit.value = styles[t.value][3]
+      if (!customized.has('warmth')) form.elements.warmth.value = styles[t.value][4]
       preview()
     }
     if (t.name === 'color') {
@@ -548,6 +583,12 @@ function formItem(i, isEdit, preset = false) {
     }
   }
 }
+function colorHint(layer) {
+  const sample = fabricColor(layer)
+  $('#sample').innerHTML = sample
+    ? btn('color:' + sample, '<i style="background:' + sample + '"></i>Взять с фото', 'sampleColor')
+    : ''
+}
 function preview() {
   if ($('#item button:not([type])').disabled) return
   $('#preview').innerHTML = draft.photo
@@ -555,9 +596,25 @@ function preview() {
  <div class="seg">${btn('display:photo', 'Оригинал', draft.view === 'photo' ? 'on' : '')}${btn('display:cut', 'Без фона', draft.view === 'cut' ? 'on' : '')}${btn('touchup', icon('pencil', 15) + ' Кисть')}</div>
  <div id="brush"></div><div class="quick">${btn('recut', 'Вырезать заново', 'textlink')}${btn('noPhoto', 'Убрать фото', 'textlink')}</div>`
     : `<div class="cameraHint">${icon('camera', 26)}<span>Снимите одну вещь целиком<br>на контрастном фоне</span></div>`
-  $$('.colors button').forEach((b) => b.classList.toggle('pick', b.dataset.a === 'color:' + draft.color))
+  $$('.colors button,.sampleColor').forEach((b) =>
+    b.classList.toggle('pick', b.dataset.a === 'color:' + draft.color),
+  )
+}
+async function recognize(src, form, job) {
+  const el = form.querySelector('#guesses')
+  el.textContent = 'Определяем тип…'
+  try {
+    const result = await guessTypes(src)
+    if (form.isConnected && job === photoJob) {
+      setGuesses(result)
+      if (!result.length) el.textContent = 'Тип неясен. Выберите его вручную.'
+    }
+  } catch {
+    if (form.isConnected && job === photoJob) el.textContent = 'Подсказка недоступна. Выберите тип вручную.'
+  }
 }
 async function processPhoto(file) {
+  setGuesses([])
   const job = ++photoJob,
     form = $('#item')
   form.querySelector('button:not([type])').disabled = true
@@ -567,7 +624,9 @@ async function processPhoto(file) {
     const { mask: layer, ...data } = await readPhoto(file)
     if (!form.isConnected || job !== photoJob) return
     mask = layer
+    colorHint(layer)
     Object.assign(draft, data)
+    recognize(data.cut || data.photo, form, job)
     if (!data.cut) toast('Не удалось выделить вещь. Можно убрать фон кистью.')
   } finally {
     if (form.isConnected && job === photoJob) {
@@ -603,6 +662,8 @@ async function brush() {
     if (!box.isConnected) return
     if (cut) {
       draft.cut = cut
+      colorHint(layer)
+      recognize(cut, $('#item'), ++photoJob)
       draft.view = 'cut'
       if (!legacy) {
         mask = layer
@@ -1011,7 +1072,7 @@ function settings() {
  <label class="secondary full">${icon('upload')} Восстановить из файла<input hidden id="restore" type="file" accept="application/json,.json"></label>
  <h3>Личные данные</h3><p>Фото обрабатываются на этом устройстве. Для прогноза отправляются только город или округлённые координаты в Open-Meteo. Место хранится отдельно от копии.</p>
  ${action('location', 'cloud-sun', 'Настройки погоды', 'secondary full')}
- <p>Шкаф · 2.0 · Manrope, Lucide, Three.js, U²-Net и ONNX Runtime</p>`,
+ <p>Шкаф · 2.1 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>`,
   )
 }
 function backup() {
@@ -1120,6 +1181,11 @@ function handle(a, k, v) {
       $('[name=color]').value = k
       return preview()
     case 'noPhoto':
+      if (mode === 'editor') {
+        photoJob++
+        setGuesses([])
+        colorHint(null)
+      }
       draft.photo = ''
       draft.cut = ''
       draft.matte = ''
@@ -1351,7 +1417,7 @@ document.addEventListener('submit', (e) => {
   }
   if (key === 'item') {
     if (form.querySelector('button:not([type])').disabled) return
-    if (!f.style) return toast('Выберите тип вещи')
+    if (!f.style) return $('#chooseType').click()
     const row = {
       ...draft,
       ...f,
@@ -1401,6 +1467,10 @@ document.addEventListener('submit', (e) => {
   )
 })
 window.goBack = () => {
+  if ($('#types')?.open) {
+    $('#types').close()
+    return true
+  }
   if (sheet.open) close()
   else if (tab || cat) {
     cat = 0

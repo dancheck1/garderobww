@@ -1,3 +1,4 @@
+const selectType = require('./picker.cjs')
 const { chromium } = require('playwright')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -106,7 +107,7 @@ const assert = require('node:assert/strict')
     await p.waitForSelector('main .cloud canvas')
     for (const type of ['shirt', 'pants', 'shoe']) {
       await act('add')
-      await p.selectOption('[name=style]', type)
+      await selectType(p, type)
       await p.click('#item button:not([type])')
       await p.waitForSelector('dialog', { state: 'hidden' })
     }

@@ -1,8 +1,5 @@
 import { binary } from './resources.js'
-let lib,
-  renderer,
-  current,
-  generation = 0
+let lib
 async function threeLib() {
   const data = await binary('three.js')
   const url = URL.createObjectURL(new Blob([data], { type: 'text/javascript' }))
@@ -176,55 +173,78 @@ function compose(T, kind) {
     },
   }
 }
-export async function showSky(element, kind, wind = 0) {
-  const token = ++generation
-  current?.()
-  current = null
-  if (!element) return
-  try {
-    const T = await (lib ??= threeLib())
-    if (token !== generation || !element.isConnected) return
-    if (!renderer) {
-      const c = document.createElement('canvas')
-      if (!c.getContext('webgl2', { alpha: true, antialias: true })) return
-      renderer = new T.WebGLRenderer({ canvas: c, alpha: true, antialias: true })
-      renderer.setSize(400, 310, false)
-    }
-    const { scene, camera, move } = compose(T, kind)
-    const canvas = renderer.domElement
-    element.replaceChildren(canvas)
-    let frame = 0,
-      last = -100,
-      visible = true
-    const reduce = matchMedia('(prefers-reduced-motion: reduce)')
-    function tick(ms) {
-      if (!element.isConnected || token !== generation) return
-      if (
-        visible &&
-        !document.hidden &&
-        (element.closest('dialog') || !document.querySelector('dialog[open]')) &&
-        ms - last >= 15
-      ) {
-        move(ms / 1000, 1 + Math.min(1, wind / 16))
-        renderer.render(scene, camera)
-        last = ms
+// One reusable WebGL context per visible slot, even across many tab changes.
+export function makeStage(create, width, height) {
+  let renderer,
+    current,
+    generation = 0
+  return async function show(element, kind, wind = 0) {
+    const token = ++generation
+    current?.()
+    current = null
+    if (!element) return
+    try {
+      const T = await (lib ??= threeLib())
+      if (token !== generation || !element.isConnected) return
+      if (!renderer) {
+        const c = document.createElement('canvas')
+        if (!c.getContext('webgl2', { alpha: true, antialias: true })) return
+        renderer = new T.WebGLRenderer({ canvas: c, alpha: true, antialias: true })
+        renderer.setSize(width, height, false)
       }
-      if (!reduce.matches) frame = requestAnimationFrame(tick)
-    }
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting
-    })
-    observer.observe(element)
-    tick(0)
-    current = () => {
-      cancelAnimationFrame(frame)
-      observer.disconnect()
-      scene.traverse((o) => {
-        o.geometry?.dispose()
-        o.material?.dispose()
+      const { scene, camera, move } = create(T, kind)
+      const canvas = renderer.domElement
+      element.replaceChildren(canvas)
+      const reduce = matchMedia('(prefers-reduced-motion: reduce)')
+      let frame = 0,
+        visible = true,
+        last = 0,
+        elapsed = 0
+      function draw() {
+        move(elapsed / 1000, 1 + Math.min(1, wind / 16))
+        renderer.render(scene, camera)
+      }
+      function tick(ms) {
+        if (!element.isConnected || token !== generation) return
+        if (ms - last >= 15) {
+          elapsed += Math.min(48, ms - last)
+          draw()
+          last = ms
+        }
+        frame = requestAnimationFrame(tick)
+      }
+      function resume() {
+        cancelAnimationFrame(frame)
+        if (!element.isConnected || token !== generation || !visible || document.hidden) return
+        if (!element.closest('dialog') && document.querySelector('dialog[open]')) return
+        last = performance.now()
+        draw()
+        if (!reduce.matches) frame = requestAnimationFrame(tick)
+      }
+      const observer = new IntersectionObserver(([entry]) => {
+        visible = entry.isIntersecting
+        resume()
       })
+      const dialogs = new MutationObserver(resume)
+      dialogs.observe(document.querySelector('#sheet'), { attributes: true, attributeFilter: ['open'] })
+      observer.observe(element)
+      reduce.addEventListener('change', resume)
+      document.addEventListener('visibilitychange', resume)
+      resume()
+      current = () => {
+        cancelAnimationFrame(frame)
+        observer.disconnect()
+        dialogs.disconnect()
+        document.removeEventListener('visibilitychange', resume)
+        reduce.removeEventListener('change', resume)
+        scene.traverse((o) => {
+          o.geometry?.dispose()
+          o.material?.dispose()
+        })
+      }
+    } catch (e) {
+      console.warn('Используется статический значок', e.message)
     }
-  } catch (e) {
-    console.warn('Используется статический значок погоды', e.message)
   }
 }
+export const showSky = makeStage(compose, 400, 310)

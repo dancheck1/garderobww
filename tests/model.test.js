@@ -241,3 +241,14 @@ test('Прогноз учитывает изменения за 6 часов и 
   )
   assert.equal(skyKind(0, true), 'night')
 })
+
+import { matchingTypes } from '../app/src/main/assets/picker.js'
+test('Поиск находит каждый тип по названию и полке', () => {
+  for (const [key, [name, , plural]] of Object.entries(styles)) {
+    assert.equal(matchingTypes(name)[0], key)
+    assert.ok(matchingTypes(plural).includes(key))
+  }
+  assert.ok(matchingTypes('  ТоЛстовКА ').includes('hoodie'))
+  assert.ok(matchingTypes('белье').includes('underwear'))
+  assert.deepEqual(matchingTypes('космонавт'), [])
+})

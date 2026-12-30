@@ -16,7 +16,7 @@ def embedded_font(match):
     return f'url(data:font/woff2;base64,{encoded(match.group(1))})'
 
 css = re.sub(r'url\(([^)]+\.woff2)\)', embedded_font, read('style.css'))
-files = {name:encoded(name) for name in ['ort.js','matte.js','engine.wasm','u2netp.onnx','three.js']}
+files = {name:encoded(name) for name in ['ort.js','matte.js','engine.wasm','u2netp.onnx','types.onnx','three.js']}
 modules = ['const embedded = '+json.dumps(files), '''
 async function binary(name){
  const value=atob(embedded[name])
@@ -25,7 +25,7 @@ async function binary(name){
  return out.buffer
 }
 ''']
-for name in ['icons', 'art', 'storage', 'photo', 'model','weather','sky','app']:
+for name in ['icons', 'art', 'storage', 'photo', 'model','weather','sky','studio','picker','app']:
     code = read(name + '.js')
     code = re.sub(r"import \{[^}]*\} from '[^']+'", '', code)
     code = code.replace('export ', '')

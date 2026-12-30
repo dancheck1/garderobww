@@ -5,38 +5,114 @@ function surface(w, h) {
   canvas.height = h
   return canvas.getContext('2d', { willReadFrequently: true })
 }
-async function classify(tensor) {
-  const [ort, code, wasm, model] = await Promise.all(
-    ['ort.js', 'matte.js', 'engine.wasm', 'u2netp.onnx'].map(binary),
-  )
-  const workerUrl = URL.createObjectURL(new Blob([ort, '\n;', code], { type: 'text/javascript' }))
-  let worker, timer
+// Reuse a warm WASM runtime for classification after matting. Never share
+// in-flight workers between edits, and release the runtime after a brief idle period.
+let idleVision, idleTimer
+function releaseIdle() {
+  clearTimeout(idleTimer)
+  idleVision?.terminate()
+  idleVision = null
+}
+async function runVision(tensor, side, filename) {
+  const model = await binary(filename)
+  let worker = idleVision,
+    timer,
+    wasm
+  idleVision = null
+  clearTimeout(idleTimer)
+  if (!worker) {
+    const [ort, code, engine] = await Promise.all(['ort.js', 'matte.js', 'engine.wasm'].map(binary))
+    wasm = engine
+    const url = URL.createObjectURL(new Blob([ort, '\n;', code], { type: 'text/javascript' }))
+    try {
+      worker = new Worker(url)
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  }
   try {
-    worker = new Worker(workerUrl)
-    return await new Promise((ok, fail) => {
+    const values = await new Promise((ok, fail) => {
       timer = setTimeout(() => fail(Error('Время обработки истекло')), 30000)
       worker.onerror = (e) => fail(Error(e.message))
-      worker.onmessage = ({ data }) => (data.error ? fail(Error(data.error)) : ok(data.mask))
-      worker.postMessage({ wasm, model, tensor }, [wasm, model, tensor.buffer])
+      worker.onmessage = ({ data }) => (data.error ? fail(Error(data.error)) : ok(data.values))
+      worker.postMessage(
+        { wasm, model, tensor, side },
+        wasm ? [wasm, model, tensor.buffer] : [model, tensor.buffer],
+      )
     })
+    worker.onmessage = worker.onerror = null
+    releaseIdle()
+    idleVision = worker
+    idleTimer = setTimeout(releaseIdle, 6000)
+    return values
+  } catch (e) {
+    worker.terminate()
+    throw e
   } finally {
     clearTimeout(timer)
-    worker?.terminate()
-    URL.revokeObjectURL(workerUrl)
   }
 }
-async function infer(ctx, w, h) {
-  const input = surface(320, 320)
-  input.drawImage(ctx.canvas, 0, 0, 320, 320)
-  const size = 320 * 320,
-    rgb = input.getImageData(0, 0, 320, 320).data
+function normalizeRGB(input, side) {
+  const size = side * side,
+    rgb = input.getImageData(0, 0, side, side).data
   const channels = new Float32Array(size * 3)
   for (let p = 0; p < size; p++) {
     channels[p] = (rgb[4 * p] / 255 - 0.485) / 0.229
     channels[size + p] = (rgb[4 * p + 1] / 255 - 0.456) / 0.224
     channels[2 * size + p] = (rgb[4 * p + 2] / 255 - 0.406) / 0.225
   }
-  const result = await classify(channels)
+  return channels
+}
+// Output order is the sorted list of training labels from tools/train_types.py.
+const classes = [
+  'bag',
+  'blouse',
+  'dress',
+  'hat',
+  'jacket',
+  'jeans',
+  'jogger',
+  'knit',
+  'loafer',
+  'pants',
+  'sandal',
+  'scarf',
+  'shirt',
+  'shoe',
+  'shorts',
+  'skirt',
+  'sneaker',
+  'socks',
+  'sweat',
+  'tank',
+  'tee',
+  'underwear',
+]
+export async function guessTypes(src) {
+  const im = new Image()
+  im.src = src
+  await im.decode()
+  const input = surface(224, 224)
+  input.fillStyle = 'white'
+  input.fillRect(0, 0, 224, 224)
+  const scale = 224 / Math.max(im.width, im.height),
+    w = Math.round(scale * im.width),
+    h = Math.round(scale * im.height)
+  input.imageSmoothingQuality = 'high'
+  input.drawImage(im, Math.floor((224 - w) / 2), Math.floor((224 - h) / 2), w, h)
+  const logits = await runVision(normalizeRGB(input, 224), 224, 'types.onnx')
+  const ranking = classes.map((key, i) => ({ key, value: logits[i] })).sort((a, b) => b.value - a.value)
+  const total = ranking.reduce((sum, row) => sum + Math.exp(row.value - ranking[0].value), 0)
+  if (!Number.isFinite(total) || 1 / total < 0.2) return []
+  return ranking
+    .slice(0, 3)
+    .filter((r) => Math.exp(r.value - ranking[0].value) / total > 0.035)
+    .map((r) => r.key)
+}
+async function infer(ctx, w, h) {
+  const input = surface(320, 320)
+  input.drawImage(ctx.canvas, 0, 0, 320, 320)
+  const result = await runVision(normalizeRGB(input, 320), 320, 'u2netp.onnx')
   const alpha = input.createImageData(320, 320)
   let high = 0,
     low = 1
@@ -45,7 +121,7 @@ async function infer(ctx, w, h) {
     low = Math.min(value, low)
   }
   if (high - low < 0.09) throw Error('Не удалось выделить предмет')
-  for (let j = 0; j < size; j++) {
+  for (let j = 0; j < result.length; j++) {
     const a = Math.max(0, Math.min(1, ((result[j] - low) / (high - low) - 0.22) / 0.56))
     alpha.data[j * 4 + 3] = 255 * a * a * (3 - 2 * a)
   }
@@ -222,4 +298,34 @@ export async function retouch(photo, mask, container, done) {
     if (op === 'cancel') done()
   }
   draw()
+}
+
+// Group nearby colours. Transparent margins and antialiased edge pixels are ignored.
+export function fabricColor(mask) {
+  if (!mask) return ''
+  const sample = surface(64, 64)
+  sample.drawImage(mask.canvas, 0, 0, 64, 64)
+  const pixels = sample.getImageData(0, 0, 64, 64).data
+  const bins = new Map()
+  let best
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] < 215) continue
+    const key = (pixels[i] >> 5) * 64 + (pixels[i + 1] >> 5) * 8 + (pixels[i + 2] >> 5)
+    const bin = bins.get(key) || { sum: [0, 0, 0], count: 0 }
+    bin.count++
+    for (let j = 0; j < 3; j++) bin.sum[j] += pixels[i + j]
+    bins.set(key, bin)
+    if (!best || bin.count > best.count) best = bin
+  }
+  if (!best) return ''
+  return (
+    '#' +
+    best.sum
+      .map((x) =>
+        Math.round(x / best.count)
+          .toString(16)
+          .padStart(2, '0'),
+      )
+      .join('')
+  )
 }

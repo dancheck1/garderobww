@@ -1,3 +1,4 @@
+const selectType = require('./picker.cjs')
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 ;(async () => {
@@ -21,8 +22,9 @@ const assert = require('node:assert/strict')
     if (process.env.TEST_PHOTO) {
       await page.locator('#gallery').setInputFiles(process.env.TEST_PHOTO)
       await page.waitForSelector('#preview .cut')
+      await page.waitForSelector('#guesses [data-type]')
     }
-    await page.selectOption('select[name=style]', 'jumper')
+    await selectType(page, 'jumper')
     await page.fill('input[name=name]', 'Пример')
     await page.locator('form button:not([type])').click()
     await page.locator('dialog').waitFor({ state: 'hidden' })
