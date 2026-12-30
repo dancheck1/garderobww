@@ -1,6 +1,7 @@
 import { styles, palette, drawing } from './art.js'
-import { icons } from './icons.js'
-import { openDB, save } from './storage.js'
+import { esc, icon, btn, round, action, input, select, opts, seg, empty } from './controls.js'
+import { openDB, save, withImages } from './storage.js'
+import { observePictures, picture } from './images.js'
 import { cities, forecast, locate, skyNames, outfitFor } from './weather.js'
 import { attachPicker } from './picker.js'
 import { showStudio } from './studio.js'
@@ -22,6 +23,7 @@ import {
   due,
   changeStatus,
   suggest,
+  hasBase,
   look,
   removeLook,
   removeItem,
@@ -58,30 +60,6 @@ const amount = (n) =>
         ? 'вещи'
         : 'вещей')
 const money = (n) => new Intl.NumberFormat('ru', { maximumFractionDigits: 2 }).format(n) + ' ₽'
-const esc = (x) =>
-  String(x ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-const icon = (k, w = 22) =>
-  `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k]}</svg>`
-const btn = (a, html, cls = '', label = '') =>
-  `<button type="button" class="${cls}" data-a="${a}" ${label ? 'aria-label="' + esc(label) + '"' : ''}>${html}</button>`
-const round = (a, k, title, cls = '') => btn(a, icon(k), 'round ' + cls, title)
-const action = (a, k, t, cls = 'primary') => btn(a, icon(k, 19) + t, cls)
-const input = (label, k, value = '', extra = '') =>
-  `<label>${label}<input name="${k}" value="${esc(value)}" maxlength="160" ${extra}></label>`
-const select = (label, k, options, v) =>
-  `<label>${label}<select name="${k}">${Object.entries(options)
-    .map(([key, t]) => `<option value="${key}" ${v === key ? 'selected' : ''}>${t}</option>`)
-    .join('')}</select></label>`
-const opts = (xs) => Object.fromEntries(xs.map((s) => [s, s]))
-const seg = (a, labels, v) =>
-  `<div class="seg">${labels.map((t, k) => btn(a + ':' + k, t, k === v ? 'on' : '')).join('')}</div>`
-const empty = (title, desc, button = '') =>
-  `<div class="empty">${icon('hanger', 42)}<h3>${title}</h3><p>${desc}</p>${button}</div>`
 const addBtn = round('add', 'plus', 'Добавить вещь', 'green')
 let db,
   tab = 0,
@@ -166,10 +144,7 @@ async function commit(change, msg = 'Сохранено', after = () => {}) {
   if (msg) toast(msg)
 }
 function art(i) {
-  const src = i.view === 'shape' ? '' : i[i.view]
-  return src
-    ? '<img loading="lazy" alt="" class="garment ' + i.view + '" src="' + src + '">'
-    : drawing(i, false)
+  return i.view !== 'shape' && i[i.view] ? picture(i, i.view, 'garment ' + i.view) : drawing(i, false)
 }
 function badge(i) {
   if (i.status !== 'clean' || due(i))
@@ -294,7 +269,7 @@ function forecastSheet() {
  <h3>На ближайшие 6 часов</h3>
  <p>Минимум по ощущениям ${degrees(w.min)}. ${w.wet ? 'Выбирайте непромокаемые вещи.' : ''} ${w.wind >= 8 ? 'При сильном ветре пригодится ветрозащитный слой.' : ''}</p>
  ${suggestions.map(({ label, pick, advice, note }) => btn(pick ? 'detail:' + pick.id : 'newForWeather', `<div class="thumb">${pick ? art(pick) : icon('plus')}</div><span><small>${label}</small>${pick ? esc(pick.name) : advice}<small>${pick ? note : 'Нет подходящей вещи · Добавить'}</small></span>${icon('chevron-right', 17)}`, 'row grow advice')).join('')}
- ${suggestions.some((r) => r.pick) ? action('weatherLook', 'sparkles', 'На холст', 'primary full') : ''}
+ ${hasBase(suggestions.map((r) => r.pick).filter(Boolean)) ? action('weatherLook', 'sparkles', 'На холст', 'primary full') : ''}
  <div class="pair">${action('reloadWeather', 'refresh-cw', weatherBusy ? 'Обновляем…' : 'Обновить', 'secondary')}${action('location', 'settings-2', 'Изменить', 'secondary')}</div>
  <small>${weatherError ? esc(weatherError) + ' Используем сохранённый прогноз. ' : ''}Open-Meteo · Время местное</small>`,
     'weather',
@@ -522,6 +497,15 @@ function photoInput() {
 let setGuesses,
   mask,
   photoJob = 0
+async function editItem(i) {
+  const panel = sheet.querySelector('section')
+  try {
+    const data = await withImages({ items: [i], boards: [] })
+    if (panel?.isConnected && find(i.id) === i) formItem(data.items[0], true)
+  } catch (e) {
+    toast(e.message)
+  }
+}
 function formItem(i, isEdit, preset = false) {
   draft = { ...i }
   editing = isEdit
@@ -838,7 +822,7 @@ function looks() {
               (b) =>
                 btn(
                   'board:' + b.id,
-                  `<h3>${esc(b.name)}</h3><div class="mood">${b.photo ? '<img src="' + b.photo + '" alt="">' : ''}${b.looks.map((k) => collage(findLook(k))).join('')}${b.items.map((k) => art(find(k))).join('')}</div><p>${esc(b.notes)}</p>`,
+                  `<h3>${esc(b.name)}</h3><div class="mood">${b.photo ? picture(b, 'photo') : ''}${b.looks.map((k) => collage(findLook(k))).join('')}${b.items.map((k) => art(find(k))).join('')}</div><p>${esc(b.notes)}</p>`,
                   'board',
                 ) + action('packing:' + b.id, 'luggage', 'Список в поездку', 'secondary full'),
             )
@@ -913,10 +897,10 @@ function paint() {
   })
 }
 function showLook(l) {
-  const dirty = l.parts.some((p) => find(p.id).status !== 'clean')
+  const dirty = l.parts.some((p) => find(p.id).status !== 'clean' || due(find(p.id)))
   modal(
     l.name,
-    `${collage(l)}${dirty ? '<p>Часть вещей в стирке</p>' : ''}
+    `${collage(l)}${dirty ? '<p>Часть вещей в стирке или пора стирать</p>' : ''}
  <div class="pair">${action('wearLook:' + l.id, 'check', 'Носил сегодня')}${action('schedule:' + l.id, 'calendar-plus', 'В календарь', 'secondary')}</div>
  ${cards(l.parts.map((p) => find(p.id)))}
  <div class="pair">${action('build:' + l.id, 'pencil', 'Изменить', 'secondary')}${action('delLook:' + l.id, 'trash-2', 'Удалить', 'plain red')}</div>`,
@@ -986,7 +970,7 @@ function packing(k) {
 }
 function paintBoard() {
   $('#photo').innerHTML = draft.photo
-    ? '<img class="ref" alt="" src="' + draft.photo + '">' + round('noPhoto', 'trash-2', 'Убрать фото')
+    ? picture(draft, 'photo', 'ref') + round('noPhoto', 'trash-2', 'Убрать фото')
     : ''
   $('#bgallery').innerHTML = gallery(db.looks, 'pinLook', draft.looks)
   $('#bitems').innerHTML = cards(db.items, 'pinItem', draft.items)
@@ -1072,11 +1056,22 @@ function settings() {
  <label class="secondary full">${icon('upload')} Восстановить из файла<input hidden id="restore" type="file" accept="application/json,.json"></label>
  <h3>Личные данные</h3><p>Фото обрабатываются на этом устройстве. Для прогноза отправляются только город или округлённые координаты в Open-Meteo. Место хранится отдельно от копии.</p>
  ${action('location', 'cloud-sun', 'Настройки погоды', 'secondary full')}
+ <p id="offlineStatus" hidden></p>
  <p>Шкаф · 2.1 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>`,
   )
+  const status = $('#offlineStatus')
+  if (document.querySelector('link[rel=manifest]')) {
+    status.hidden = false
+    status.textContent = document.documentElement.dataset.offline || 'Подготовка офлайн-версии…'
+  }
 }
-function backup() {
-  const json = JSON.stringify(db)
+async function backup() {
+  let json
+  try {
+    json = JSON.stringify(await withImages(db))
+  } catch (e) {
+    return toast(e.message)
+  }
   if (window.Android) {
     window.Android.exportJson(json)
     return
@@ -1137,6 +1132,7 @@ function handle(a, k, v) {
       const ids = outfitFor(db.items, sky)
         .map((r) => r.pick?.id)
         .filter(Boolean)
+      if (!hasBase(ids.map(find))) return forecastSheet()
       return build(look('По погоде · ' + fmt(today()), ids))
     }
     case 'search':
@@ -1171,7 +1167,7 @@ function handle(a, k, v) {
       )
     }
     case 'edit':
-      return formItem(i, true)
+      return editItem(i)
     case 'display':
       if (k === 'cut' && !draft.cut) return handle('recut')
       draft.view = k
@@ -1247,7 +1243,7 @@ function handle(a, k, v) {
       return handle('set', k, 'basket')
     case 'random': {
       const ids = suggest(db.items, $('[name=seasonPick]')?.value)
-      if (!ids.length) return toast('Нет подходящих чистых вещей')
+      if (!ids.length) return toast('Для образа нужны чистые верх и низ или платье на выбранный сезон')
       if (mode === 'builder') {
         draft.parts = look('', ids).parts
         focusPart = ids[0]
@@ -1483,16 +1479,17 @@ sheet.addEventListener('cancel', (e) => {
   close()
 })
 try {
-  const saved = await openDB()
+  observePictures()
+  const saved = await openDB({ lazy: true })
   const legacy = saved?.version === 1
-  db = upgrade(saved ?? blank())
+  db = upgrade(saved ?? blank(), true)
   if (legacy) await save(db)
   render()
   refreshIfNeeded()
 } catch (e) {
   console.error(e)
   main.innerHTML =
-    '<h2>Не удалось открыть гардероб</h2><p>Проверьте свободное место и обновите Android System WebView. Не очищайте данные приложения.</p>' +
+    '<h2>Не удалось открыть гардероб</h2><p>Проверьте свободное место и доступ к хранилищу браузера. Сохраните данные приложения.</p>' +
     btn('retry', 'Повторить', 'secondary')
   $('button').onclick = () => location.reload()
 }

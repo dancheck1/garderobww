@@ -1,5 +1,5 @@
 import { styles } from './art.js'
-import { due } from './model.js'
+import { available } from './model.js'
 
 const host = 'https://api.open-meteo.com/v1/forecast'
 export function locationPoint(name, latitude, longitude, auto = false) {
@@ -117,7 +117,7 @@ export function outfitFor(items, w) {
   const rows = []
   function choose(label, group, target, advice, rainProof = false) {
     const ranked = items
-      .filter((i) => i.status === 'clean' && !due(i) && styles[i.style][1] === group)
+      .filter((i) => available(i) && styles[i.style][1] === group)
       .filter(
         (i) =>
           Math.abs(i.warmth - target) <= 1 &&
@@ -147,9 +147,9 @@ export function outfitFor(items, w) {
         : pick?.warmth > target
           ? 'Чуть теплее, чем нужно'
           : 'Подходит по температуре'
-    rows.push({ label, pick, advice, note })
+    return { label, pick, advice, note, score: ranked[0]?.score }
   }
-  choose(
+  const top = choose(
     'Верх',
     'Верх',
     cold ? 4 : t < 15 ? 3 : hot ? 1 : 2,
@@ -161,13 +161,17 @@ export function outfitFor(items, w) {
           ? 'Лёгкая футболка'
           : 'Рубашка или лонгслив',
   )
-  choose(
+  const bottom = choose(
     'Низ',
     'Низ',
     cold ? 4 : hot && !w.wet ? 1 : 3,
     cold ? 'Утеплённые брюки' : hot && !w.wet ? 'Шорты или лёгкая юбка' : 'Джинсы или брюки',
   )
-  choose(
+  const dress = choose('Платье', 'Платья', cold ? 4 : hot ? 1 : t < 15 ? 3 : 2, 'Платье по погоде')
+  if (dress.pick && (!top.pick || !bottom.pick || dress.score > (top.score + bottom.score) / 2))
+    rows.push(dress)
+  else rows.push(top, bottom)
+  rows.push(choose(
     'Обувь',
     'Обувь',
     cold ? 4 : hot && !w.wet ? 1 : w.wet ? 3 : 2,
@@ -179,9 +183,9 @@ export function outfitFor(items, w) {
           ? 'Лёгкая обувь'
           : 'Кеды или кроссовки',
     w.wet,
-  )
+  ))
   if (t < 14 || windy || w.wet)
-    choose(
+    rows.push(choose(
       'Верхний слой',
       'Верхняя одежда',
       cold ? 5 : t < 10 ? 4 : 2,
@@ -193,6 +197,6 @@ export function outfitFor(items, w) {
             ? 'Ветровка'
             : 'Куртка',
       w.wet,
-    )
+    ))
   return rows
 }

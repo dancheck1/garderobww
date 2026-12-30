@@ -25,12 +25,12 @@ async function binary(name){
  return out.buffer
 }
 ''']
-for name in ['icons', 'art', 'storage', 'photo', 'model','weather','sky','studio','picker','app']:
+for name in ['icons', 'controls', 'art', 'storage', 'images', 'photo', 'model','weather','sky','studio','picker','app']:
     code = read(name + '.js')
     code = re.sub(r"import \{[^}]*\} from '[^']+'", '', code)
     code = code.replace('export ', '')
     if name == 'storage':
-        code = 'const {openDB,save}=(()=>{\n'+code+'\nreturn {openDB,save}})()'
+        code = 'const {openDB,save,loadImage,withImages}=(()=>{\n'+code+'\nreturn {openDB,save,loadImage,withImages}})()'
     modules.append(code)
 script = '\n;\n'.join(modules)
 digest = b64encode(sha256(script.encode()).digest()).decode()

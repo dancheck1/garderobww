@@ -85,8 +85,8 @@ export function changeStatus(i, status) {
 function validDay(d) {
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && dateKey(new Date(d + 'T12:00')) === d
 }
-export function upgrade(db) {
-  if (db?.version !== 1) return validate(db)
+export function upgrade(db, stored = false) {
+  if (db?.version !== 1) return validate(db, stored)
   // Only v1's built-in example had demo=true. Preserve user-created boards and wish lists.
   if (db.demo === true) {
     // A user could have replaced the picture on an example in v1.
@@ -111,7 +111,7 @@ export function upgrade(db) {
   }
   delete db.demo
   db.version = 2
-  return validate(db)
+  return validate(db, stored)
 }
 export function look(name, ids) {
   return {
@@ -126,26 +126,27 @@ export function look(name, ids) {
     })),
   }
 }
+export function available(i, season = 'Любой') {
+  return i.status === 'clean' && !due(i) &&
+    (season === 'Любой' || i.season === 'Любой' || i.season === season)
+}
+export function hasBase(items) {
+  const groups = new Set(items.map((i) => styles[i.style][1]))
+  return groups.has('Платья') || (groups.has('Верх') && groups.has('Низ'))
+}
 export function suggest(items, season = 'Любой') {
-  const eligible = items.filter(
-    (i) => i.status === 'clean' && (season === 'Любой' || i.season === 'Любой' || i.season === season),
-  )
-  const pick = (cats) => {
-    let options = eligible.filter((i) => cats.includes(styles[i.style][1]))
-    const fresh = options.filter((i) => !due(i))
-    if (fresh.length) options = fresh
-    // Prefer little-worn items without excluding favourites.
-    if (Math.random() < 0.6)
-      options = options.sort((a, b) => a.worn.length - b.worn.length).slice(0, Math.ceil(options.length / 2))
-    return options[Math.floor(Math.random() * options.length)]
+  const eligible = items.filter((i) => available(i, season))
+  if (!hasBase(eligible)) return []
+  function pick(group) {
+    let choices = eligible.filter((i) => styles[i.style][1] === group)
+    if (choices.length > 1 && Math.random() < 0.6)
+      choices = choices.sort((a, b) => a.worn.length - b.worn.length).slice(0, Math.ceil(choices.length / 2))
+    return choices[Math.floor(Math.random() * choices.length)]
   }
-  let top = pick(['Верх']),
-    bottom = pick(['Низ']),
-    dress = pick(['Платья'])
-  let base = dress && (!top || !bottom || Math.random() < 0.35) ? [dress] : [top, bottom]
-  const outer = pick(['Верхняя одежда'])
-  const extra = ['Зима', 'Осень'].includes(season) || !base.some(Boolean) ? outer : undefined
-  return [...base, pick(['Обувь']), extra || pick(['Аксессуары'])].filter(Boolean).map((i) => i.id)
+  const top = pick('Верх'), bottom = pick('Низ'), dress = pick('Платья')
+  const base = dress && (!top || !bottom || Math.random() < 0.35) ? [dress] : [top, bottom]
+  const outer = ['Зима', 'Осень'].includes(season) && pick('Верхняя одежда')
+  return [...base, pick('Обувь'), outer || pick('Аксессуары')].filter(Boolean).map((i) => i.id)
 }
 export function removeLook(db, key) {
   db.looks = db.looks.filter((l) => l.id !== key)
@@ -163,7 +164,7 @@ export function removeItem(db, key) {
     if (b.packed) b.packed = b.packed.filter((k) => k !== key)
   }
 }
-export function validate(data) {
+export function validate(data, stored = false) {
   const assert = (x) => {
     if (!x) throw Error('Не удалось прочитать копию гардероба')
   }
@@ -171,7 +172,7 @@ export function validate(data) {
   const list = (xs) => Array.isArray(xs) && xs.every(string)
   const date = (d) => string(d) && /^\d{4}-\d{2}-\d{2}$/.test(d) && dateKey(new Date(d + 'T12:00')) === d
   const image = (x) =>
-    x === '' || (string(x) && /^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(x))
+    (stored && x === true) || x === '' || (string(x) && /^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(x))
   assert(data?.version === 2 && data.plans && Object.getPrototypeOf(data.plans) === Object.prototype)
   const seen = new Set()
   for (const rows of [data.items, data.looks, data.boards, data.wishes]) {

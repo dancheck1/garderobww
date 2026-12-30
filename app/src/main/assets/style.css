@@ -1773,3 +1773,62 @@ input[type='checkbox'] {
     transform: perspective(550px) rotateY(16deg) scale(0.91);
   }
 }
+main {
+  padding-top: max(26px, env(safe-area-inset-top));
+  padding-bottom: calc(102px + env(safe-area-inset-bottom));
+}
+@media (pointer: coarse) {
+  input, select, textarea { font-size: 16px; }
+}
+@media (min-width: 900px) {
+  #shell {
+    max-width: 1050px;
+    display: grid;
+    grid-template-columns: 196px minmax(0, 1fr);
+    align-items: start;
+  }
+  main {
+    grid-column: 2;
+    grid-row: 1;
+    padding: 38px 40px 72px;
+  }
+  nav {
+    grid-column: 1;
+    grid-row: 1;
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    overflow-y: auto;
+    margin: 0;
+    padding: 34px 14px;
+    flex-direction: column;
+    gap: 5px;
+    border: 0;
+    border-right: 1px solid var(--line);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  nav button {
+    flex: none;
+    flex-direction: row;
+    justify-content: flex-start;
+    padding: 0 15px;
+    font-size: 14px;
+    gap: 12px;
+    border-radius: 14px;
+  }
+  nav button:hover { background: var(--soft); }
+  nav .active { background: var(--mint); }
+  nav .active:before { display: none; }
+  nav b { top: 14px; left: auto; right: 8px; }
+  main .cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  main .scene { width: 220px; right: 3%; }
+  main .gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rail .card { width: 23%; }
+  .rail, .chips { scrollbar-width: thin; }
+  .rail::-webkit-scrollbar, .chips::-webkit-scrollbar { display: block; height: 6px; }
+  .rail::-webkit-scrollbar-thumb, .chips::-webkit-scrollbar-thumb {
+    background: #d3cfe6;
+    border-radius: 5px;
+  }
+}

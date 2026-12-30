@@ -182,9 +182,22 @@ test('Подбор учитывает сезон и отдаёт приорит�
   const used = item('tee', palette[0])
   used.limit = 1
   recordWear(used, '2023-02-01', 8, 'normal')
-  assert.deepEqual(suggest([spring, autumn, used], 'Весна'), [spring.id])
-  assert.deepEqual(suggest([spring, autumn], 'Осень'), [autumn.id])
+  const jeans = item('jeans')
+  assert.deepEqual(suggest([spring, jeans, autumn, used], 'Весна'), [spring.id, jeans.id])
+  assert.deepEqual(suggest([spring, jeans, autumn], 'Осень'), [])
   assert.deepEqual(suggest([spring, autumn], 'Лето'), [])
+  assert.deepEqual(suggest([used, jeans]), [])
+  assert.deepEqual(suggest([item('shoe')]), [])
+})
+test('Платье заменяет верх и низ в обоих режимах, включая фильтр стирки', () => {
+  const dress = item('dress'), shoes = item('shoe')
+  const wardrobe = [dress, shoes, item('tee')]
+  const weather = { min: 20, wet: false, wind: 2 }
+  assert.deepEqual(suggest(wardrobe), [dress.id, shoes.id])
+  assert.deepEqual(outfitFor(wardrobe, weather).map((r) => r.pick), [dress, shoes])
+  recordWear(dress, dateKey(), 16, 'normal')
+  assert.deepEqual(suggest(wardrobe), [])
+  assert.equal(outfitFor(wardrobe, weather).some((r) => r.pick === dress), false)
 })
 test('В жару выбирает лёгкие вещи, в холод добавляет верхнюю одежду', () => {
   const { items } = sample()
