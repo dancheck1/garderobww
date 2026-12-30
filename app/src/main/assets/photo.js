@@ -1,4 +1,5 @@
 import { binary } from './resources.js'
+import { dominantColors } from './traits.js'
 function surface(w, h) {
   const canvas = document.createElement('canvas')
   canvas.width = w
@@ -88,7 +89,7 @@ const classes = [
   'tee',
   'underwear',
 ]
-export async function guessTypes(src) {
+export async function recognizeType(src) {
   const im = new Image()
   im.src = src
   await im.decode()
@@ -103,11 +104,12 @@ export async function guessTypes(src) {
   const logits = await runVision(normalizeRGB(input, 224), 224, 'types.onnx')
   const ranking = classes.map((key, i) => ({ key, value: logits[i] })).sort((a, b) => b.value - a.value)
   const total = ranking.reduce((sum, row) => sum + Math.exp(row.value - ranking[0].value), 0)
-  if (!Number.isFinite(total) || 1 / total < 0.2) return []
-  return ranking
-    .slice(0, 3)
+  const confidence = Number.isFinite(total) ? 1 / total : 0
+  if (confidence < 0.2) return { keys: [], confident: false }
+  const keys = ranking.slice(0, 3)
     .filter((r) => Math.exp(r.value - ranking[0].value) / total > 0.035)
     .map((r) => r.key)
+  return { keys, confident: confidence >= 0.60 }
 }
 async function infer(ctx, w, h) {
   const input = surface(320, 320)
@@ -300,32 +302,9 @@ export async function retouch(photo, mask, container, done) {
   draw()
 }
 
-// Group nearby colours. Transparent margins and antialiased edge pixels are ignored.
-export function fabricColor(mask) {
-  if (!mask) return ''
-  const sample = surface(64, 64)
-  sample.drawImage(mask.canvas, 0, 0, 64, 64)
-  const pixels = sample.getImageData(0, 0, 64, 64).data
-  const bins = new Map()
-  let best
-  for (let i = 0; i < pixels.length; i += 4) {
-    if (pixels[i + 3] < 215) continue
-    const key = (pixels[i] >> 5) * 64 + (pixels[i + 1] >> 5) * 8 + (pixels[i + 2] >> 5)
-    const bin = bins.get(key) || { sum: [0, 0, 0], count: 0 }
-    bin.count++
-    for (let j = 0; j < 3; j++) bin.sum[j] += pixels[i + j]
-    bins.set(key, bin)
-    if (!best || bin.count > best.count) best = bin
-  }
-  if (!best) return ''
-  return (
-    '#' +
-    best.sum
-      .map((x) =>
-        Math.round(x / best.count)
-          .toString(16)
-          .padStart(2, '0'),
-      )
-      .join('')
-  )
+export function fabricPalette(mask) {
+  if (!mask) return []
+  const sample = surface(96, 96)
+  sample.drawImage(mask.canvas, 0, 0, 96, 96)
+  return dominantColors(sample.getImageData(0, 0, 96, 96).data)
 }

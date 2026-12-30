@@ -265,3 +265,39 @@ test('Поиск находит каждый тип по названию и п�
   assert.ok(matchingTypes('белье').includes('underwear'))
   assert.deepEqual(matchingTypes('космонавт'), [])
 })
+
+import { colorName, dominantColors, matchesStyle, styleTags } from '../app/src/main/assets/traits.js'
+test('Палитра объединяет оттенки, пропускает прозрачный фон и мелкие детали', () => {
+  const fill = (n, rgb) => Array(n).fill(rgb).flat()
+  const pixels = Uint8ClampedArray.from([
+    ...fill(80, [255, 255, 255, 0]), ...fill(20, [32, 54, 154, 255]),
+    ...fill(16, [35, 67, 169, 255]), ...fill(10, [233, 10, 10, 255]), 30, 240, 20, 255,
+  ])
+  assert.deepEqual(dominantColors(pixels).map(colorName), ['Синий', 'Красный'])
+  assert.deepEqual(dominantColors([0, 0, 0, 90]), [])
+  assert.deepEqual(['#111111', '#ececed', '#847e7d'].map(colorName), ['Чёрный', 'Белый', 'Серый'])
+})
+test('Автоматические стили работают для старых вещей, ручной выбор имеет приоритет', () => {
+  const row = item('windbreaker', '#1d1b20')
+  assert.ok(matchesStyle(row, 'tech'))
+  assert.ok(matchesStyle(row, 'outdoor'))
+  row.name = 'Куртка оверсайз'
+  assert.ok(matchesStyle(row, 'street'))
+  row.fashion = ['y2k']
+  assert.deepEqual(styleTags(row), ['y2k'])
+  row.fashion = []
+  assert.deepEqual(styleTags(row), [])
+  assert.ok(matchesStyle(row, ''))
+})
+test('Проверка копии принимает новые метки, отклоняет неизвестные стили и ссылки на локальные фото', () => {
+  const example = sample()
+  const row = example.items[0]
+  row.fashion = ['casual', 'street']
+  row.tones = ['#aa00cc', '#828282']
+  assert.deepEqual(validate(structuredClone(example)), example)
+  for (const change of [{fashion: ['unknown']}, {tones: ['red']}, {photo: true}, {matte: true}]) {
+    const data = structuredClone(example)
+    Object.assign(data.items[0], change)
+    assert.throws(() => upgrade(data))
+  }
+})

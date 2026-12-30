@@ -25,7 +25,7 @@ async function binary(name){
  return out.buffer
 }
 ''']
-for name in ['icons', 'controls', 'art', 'storage', 'images', 'photo', 'model','weather','sky','studio','picker','app']:
+for name in ['icons', 'controls', 'art', 'storage', 'images', 'traits', 'photo', 'model','weather','sky','studio','picker','inspector','app']:
     code = read(name + '.js')
     code = re.sub(r"import \{[^}]*\} from '[^']+'", '', code)
     code = code.replace('export ', '')

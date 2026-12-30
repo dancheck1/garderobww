@@ -1,4 +1,5 @@
 import { styles, palette } from './art.js'
+import { aesthetics } from './traits.js'
 export const id = () => crypto.randomUUID()
 export function dateKey(d = new Date()) {
   return [
@@ -198,6 +199,11 @@ export function validate(data, stored = false) {
       image(i.photo) && image(i.cut) && image(i.matte ?? '') && ['photo', 'shape', 'cut'].includes(i.view),
     )
     for (const ds of [i.worn, i.washes]) assert(list(ds) && ds.every(date))
+    if (i.fashion !== undefined)
+      assert(list(i.fashion) && new Set(i.fashion).size === i.fashion.length &&
+        i.fashion.every((tag) => Object.hasOwn(aesthetics, tag)))
+    if (i.tones !== undefined)
+      assert(list(i.tones) && i.tones.length <= 3 && i.tones.every((c) => /^#[0-9a-f]{6}$/i.test(c)))
     assert(typeof i.waterproof === 'boolean' && Number.isInteger(i.warmth) && i.warmth >= 1 && i.warmth <= 5)
     assert(Array.isArray(i.sessions))
     for (const s of i.sessions) {

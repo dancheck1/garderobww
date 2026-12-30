@@ -113,10 +113,10 @@ export function attachPicker(form, items, icon) {
       '</span></button>'
     )
   }
-  function choose(key) {
+  function choose(key, automatic = false) {
     if (!key) return
     input.value = key
-    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new CustomEvent('input', { bubbles: true, detail: { automatic } }))
     update()
     if (picker.open) picker.close()
   }
@@ -191,8 +191,9 @@ export function attachPicker(form, items, icon) {
   }
   guesses.onclick = (e) => choose(e.target.closest('[data-type]')?.dataset.type)
   update()
-  return (keys) => {
+  return (keys, auto = false) => {
     hints = keys
+    if (auto && keys.length && !input.value && !picker.open) return choose(keys[0], true)
     update()
   }
 }

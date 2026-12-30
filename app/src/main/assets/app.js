@@ -3,10 +3,11 @@ import { esc, icon, btn, round, action, input, select, opts, seg, empty } from '
 import { openDB, save, withImages } from './storage.js'
 import { observePictures, picture } from './images.js'
 import { cities, forecast, locate, skyNames, outfitFor } from './weather.js'
-import { attachPicker } from './picker.js'
+import { attachInspector } from './inspector.js'
+import { aesthetics, colorName, matchesStyle, styleTags } from './traits.js'
 import { showStudio } from './studio.js'
 import { showSky } from './sky.js'
-import { readPhoto, fabricColor, guessTypes, imageContext, retouch, encodeMask } from './photo.js'
+import { readPhoto, recognizeType, imageContext, retouch, encodeMask } from './photo.js'
 import {
   id,
   dateKey,
@@ -24,6 +25,7 @@ import {
   changeStatus,
   suggest,
   hasBase,
+  available,
   look,
   removeLook,
   removeItem,
@@ -94,7 +96,7 @@ function modal(title, body, kind = '') {
 }
 function close() {
   if (mode === 'editor') {
-    setGuesses = null
+    inspector = null
     mask = null
     photoJob++
   }
@@ -335,7 +337,7 @@ function closet() {
  <div class="first">
  <div class="studio hangerArt" aria-hidden="true">${icon('hanger', 76)}</div>
  <h2>Добавьте первую вещь</h2>
- <p>Сделайте фото. Шкаф подскажет тип вещи, а вы подтвердите выбор.</p>
+ <p>Сфотографируйте вещь, чтобы определить тип, цвет и подходящие стили.</p>
  <div class="firstActions">${action('shoot', 'camera', 'Сфотографировать', 'primary full')}${action('pick', 'image', 'Выбрать из галереи', 'secondary full')}</div>
  ${btn('add', 'Добавить без фото', 'textlink')}</div>`
     )
@@ -360,18 +362,29 @@ function closet() {
   )
 }
 
-// Separate placeholder. Outfit logic is owned by the looks feature.
 function recommendations() {
-  return (
-    header('Рекомендации') +
+  const groups = new Map()
+  for (const row of db.items) {
+    for (const key of styleTags(row)) {
+      if (!groups.has(key)) groups.set(key, [])
+      groups.get(key).push(row)
+    }
+  }
+  if (!groups.size) return header('Идеи') +
     `<section class="coming">
- <div class="studio" aria-hidden="true">${icon('sparkles', 72)}</div>
- <span>Скоро</span>
- <h2>Идеи для вашего шкафа</h2>
- <p>Здесь появятся рекомендации на основе ваших вещей.</p>
- ${action('tab:0', 'closet', 'Вернуться в шкаф', 'secondary')}
- </section>`
-  )
+      <div class="studio" aria-hidden="true">${icon('sparkles', 72)}</div>
+      <h2>Соберите вещи по стилям</h2>
+      <p>Добавьте одежду с фото или выберите стили в карточке вещи.</p>
+      ${action('add', 'plus', 'Добавить вещь')}
+    </section>`
+  return header('Идеи', round('search', 'search', 'Поиск по стилю')) +
+    [...groups].sort((a, b) => b[1].length - a[1].length).map(([key, rows]) => {
+      const complete = hasBase(rows.filter((i) => available(i)))
+      const title = btn('styleSearch:' + key, aesthetics[key] + ' <small>' + rows.length + '</small>' + icon('chevron-right', 16))
+      const buildButton = complete ? action('styleLook:' + key, 'shuffle', 'Собрать', 'makeStyle') : ''
+      return `<section class="shelf"><div class="shelfHead">${title}${buildButton}</div>
+        <div class="rail scroll">${rows.map((i) => card(i)).join('')}</div></section>`
+    }).join('')
 }
 function render() {
   main.innerHTML = [closet, looks, calendar, laundry, stats, recommendations][tab]()
@@ -384,18 +397,20 @@ function render() {
         'tab:' + k,
         icon(ic, 23) + t + (k === 3 && count ? '<b>' + count + '</b>' : ''),
         tab === k ? 'active' : '',
-        k === 5 ? 'Рекомендации' : t,
+        t,
       ),
     )
     .join('')
   $('nav .active')?.setAttribute('aria-current', 'page')
   $('.chips .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
-function search() {
+function search(tag = '') {
   modal(
     'Мои вещи',
-    `<input id="query" type="search" placeholder="Тип, название, размер или состав" value="${esc(filter.text)}">
- <div class="pair">${select('Показать', 'status', opts(['Все', 'В шкафу', 'Ещё не носил', 'Носил сегодня', 'Избранное', 'Пора стирать']), filter.status)}${select('Сезон', 'season', opts(seasons), filter.season)}</div><div id="results"></div>`,
+    `<input id="query" type="search" placeholder="Название, тип, стиль, цвет или состав" value="${esc(filter.text)}">
+ <div class="pair">${select('Показать', 'status', opts(['Все', 'В шкафу', 'Ещё не носил', 'Носил сегодня', 'Избранное', 'Пора стирать']), filter.status)}${select('Сезон', 'season', opts(seasons), filter.season)}</div>
+ <div class="pair">${select('Стиль', 'styleFilter', { '': 'Все', ...aesthetics }, tag)}${select('Цвет', 'toneFilter', { '': 'Все', ...opts([...new Set(db.items.map((i) => colorName(i.color)))].sort()) }, '')}</div>
+ <div id="results"></div>`,
     'search',
   )
   sheet.oninput = () => {
@@ -406,9 +421,13 @@ function search() {
   results()
 }
 function results() {
+  const tag = $('[name=styleFilter]').value
+  const tone = $('[name=toneFilter]').value
   const rows = db.items.filter(
     (i) =>
-      [i.name, styles[i.style][0], i.material, i.size, shelfName(i), i.notes]
+      matchesStyle(i, tag) && (!tone || colorName(i.color) === tone) &&
+      [i.name, styles[i.style][0], i.material, i.size, shelfName(i), i.notes,
+        colorName(i.color), ...styleTags(i).map((key) => aesthetics[key])]
         .join(' ')
         .toLowerCase()
         .includes(filter.text.toLowerCase().trim()) &&
@@ -457,6 +476,8 @@ function detail(i) {
     `<div class="hero">${art(i)}
  ${round('fav:' + i.id, 'heart', 'Избранное', i.fav ? 'liked' : '')}</div>
  <div class="info">${[shelfName(i), i.size, i.season === 'Любой' ? '' : i.season, i.waterproof ? 'Защита от воды' : ''].filter(Boolean).map(esc).join(' · ')}</div>
+ <div class="traitsSummary"><span><i style="background:${i.color}"></i>${colorName(i.color)}</span>
+ ${styleTags(i).map((tag) => btn('styleSearch:' + tag, aesthetics[tag])).join('')}</div>
  <p>${esc(i.material)} ${esc(i.notes)}</p>
  ${care(i)}
  <div class="pair">${action('wear:' + i.id, 'plus', 'Носил')}${action('status:' + i.id, 'washing-machine', 'Стирка', 'secondary')}</div>
@@ -494,7 +515,7 @@ function photoInput() {
   return `<div class="pair"><label class="secondary">${icon('camera', 18)} Камера<input hidden type="file" accept="image/*" capture="environment" id="camera"></label>
  <label class="secondary">${icon('image', 18)} Галерея<input hidden type="file" accept="image/*" id="gallery"></label></div>`
 }
-let setGuesses,
+let inspector,
   mask,
   photoJob = 0
 async function editItem(i) {
@@ -520,11 +541,17 @@ function formItem(i, isEdit, preset = false) {
  <input type="hidden" name="style" value="${chosen ? i.style : ''}">
  <label for="chooseType">Тип вещи</label>
  <button type="button" aria-haspopup="dialog" id="chooseType"></button>
+ <div id="traits">
+   <div class="traitsTitle"><b>Стили</b><button type="button" class="showTags" aria-expanded="false"></button></div>
+   <div class="tagList"></div>
+   <div class="traitsFooter"><small></small><button type="button" class="autoTags" hidden>Авто</button></div>
+ </div>
+ <div class="colorTitle"><label>Цвет</label><span id="colorName"></span></div>
+ <div id="sample"></div><div class="colors">${palette.map((c) => btn('color:' + c, '<i style="background:' + c + '"></i>', c === i.color ? 'pick' : '', c)).join('')}<input type="color" aria-label="Свой цвет" name="color" value="${i.color}"></div>
  ${input('Своя полка · необязательно', 'customType', i.customType, 'placeholder="Например, офисные рубашки" maxlength="50"')}
  ${input('Название', 'name', isEdit ? i.name : '', 'placeholder="Например, белая в полоску"')}
  <div class="pair">${input('Размер', 'size', i.size, 'placeholder="M, 46, 32/34"')}${select('Сезон', 'season', opts(seasons), i.season)}</div>
  ${input('Состав', 'material', i.material, 'placeholder="95% хлопок, 5% эластан"')}
- <div class="colorTitle"><label>Цвет</label><div id="sample"></div></div><div class="colors">${palette.map((c) => btn('color:' + c, '<i style="background:' + c + '"></i>', c === i.color ? 'pick' : '', c)).join('')}<input type="color" aria-label="Свой цвет" name="color" value="${i.color}"></div>
  <h3>Для подбора по погоде</h3>
  ${select('Насколько тёплая вещь', 'warmth', { 1: 'Лёгкая', 2: 'Умеренно лёгкая', 3: 'Средняя', 4: 'Тёплая', 5: 'Очень тёплая' }, String(i.warmth))}
  <label class="tick"><input type="checkbox" name="waterproof" ${i.waterproof ? 'checked' : ''}> Защищает от дождя</label>
@@ -537,11 +564,11 @@ function formItem(i, isEdit, preset = false) {
   )
   preview()
   const form = $('#item')
-  setGuesses = attachPicker(form, db.items, icon)
-  if (i.cut) {
+  inspector = attachInspector(form, draft, db.items, isEdit)
+  if (i.cut && !i.tones) {
     imageContext(i.cut)
       .then((layer) => {
-        if (form.isConnected && !mask && draft.cut === i.cut) colorHint(layer)
+        if (form.isConnected && !mask && draft.cut === i.cut) inspector.photo(layer, true)
       })
       .catch(() => {})
   }
@@ -567,12 +594,6 @@ function formItem(i, isEdit, preset = false) {
     }
   }
 }
-function colorHint(layer) {
-  const sample = fabricColor(layer)
-  $('#sample').innerHTML = sample
-    ? btn('color:' + sample, '<i style="background:' + sample + '"></i>Взять с фото', 'sampleColor')
-    : ''
-}
 function preview() {
   if ($('#item button:not([type])').disabled) return
   $('#preview').innerHTML = draft.photo
@@ -588,17 +609,16 @@ async function recognize(src, form, job) {
   const el = form.querySelector('#guesses')
   el.textContent = 'Определяем тип…'
   try {
-    const result = await guessTypes(src)
+    const { keys, confident } = await recognizeType(src)
     if (form.isConnected && job === photoJob) {
-      setGuesses(result)
-      if (!result.length) el.textContent = 'Тип неясен. Выберите его вручную.'
+      inspector.guesses(keys, confident)
+      if (!keys.length) el.textContent = 'Тип неясен. Выберите его вручную.'
     }
   } catch {
     if (form.isConnected && job === photoJob) el.textContent = 'Подсказка недоступна. Выберите тип вручную.'
   }
 }
 async function processPhoto(file) {
-  setGuesses([])
   const job = ++photoJob,
     form = $('#item')
   form.querySelector('button:not([type])').disabled = true
@@ -608,8 +628,8 @@ async function processPhoto(file) {
     const { mask: layer, ...data } = await readPhoto(file)
     if (!form.isConnected || job !== photoJob) return
     mask = layer
-    colorHint(layer)
     Object.assign(draft, data)
+    inspector.photo(layer)
     recognize(data.cut || data.photo, form, job)
     if (!data.cut) toast('Не удалось выделить вещь. Можно убрать фон кистью.')
   } finally {
@@ -646,7 +666,7 @@ async function brush() {
     if (!box.isConnected) return
     if (cut) {
       draft.cut = cut
-      colorHint(layer)
+      inspector.photo(layer)
       recognize(cut, $('#item'), ++photoJob)
       draft.view = 'cut'
       if (!legacy) {
@@ -803,7 +823,8 @@ function looks() {
   if (!view)
     return (
       html +
-      select('Сезон для подбора', 'seasonPick', opts(seasons), 'Любой') +
+      '<div class="pair">' + select('Сезон', 'seasonPick', opts(seasons), 'Любой') +
+      select('Стиль', 'stylePick', { '': 'Любой', ...aesthetics }, '') + '</div>' +
       action('random', 'shuffle', 'Подобрать из чистых вещей', 'secondary full') +
       (db.looks.length
         ? gallery(db.looks)
@@ -846,13 +867,13 @@ function looks() {
         ))
   )
 }
-function build(l = look('', [])) {
+function build(l = look('', []), tag = '') {
   if (!db.items.length) return handle('add')
   draft = structuredClone(l)
   focusPart = draft.parts[0]?.id
   modal(
     findLook(l.id) ? 'Изменить образ' : 'Собрать образ',
-    `<form id="build">${input('', 'name', l.name, 'placeholder="Название образа" aria-label="Название образа"')}
+    `<form id="build" data-style="${esc(tag)}">${input('', 'name', l.name, 'placeholder="Название образа" aria-label="Название образа"')}
  <div id="work"></div><div class="scroll strip" id="rack"></div><button class="primary full">Сохранить образ</button></form>`,
     'builder',
   )
@@ -1057,7 +1078,7 @@ function settings() {
  <h3>Личные данные</h3><p>Фото обрабатываются на этом устройстве. Для прогноза отправляются только город или округлённые координаты в Open-Meteo. Место хранится отдельно от копии.</p>
  ${action('location', 'cloud-sun', 'Настройки погоды', 'secondary full')}
  <p id="offlineStatus" hidden></p>
- <p>Шкаф · 2.1 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>`,
+ <p>Шкаф · 2.2 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>`,
   )
   const status = $('#offlineStatus')
   if (document.querySelector('link[rel=manifest]')) {
@@ -1135,9 +1156,12 @@ function handle(a, k, v) {
       if (!hasBase(ids.map(find))) return forecastSheet()
       return build(look('По погоде · ' + fmt(today()), ids))
     }
+    case 'styleLook':
+      return handle('random', k)
+    case 'styleSearch':
     case 'search':
       filter = { text: '', status: 'Все', season: 'Любой' }
-      return search()
+      return search(k)
     case 'add':
     case 'shoot':
     case 'pick': {
@@ -1172,15 +1196,16 @@ function handle(a, k, v) {
       if (k === 'cut' && !draft.cut) return handle('recut')
       draft.view = k
       return preview()
-    case 'color':
-      draft.color = k
-      $('[name=color]').value = k
-      return preview()
+    case 'color': {
+      const field = $('[name=color]')
+      field.value = k
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      return
+    }
     case 'noPhoto':
       if (mode === 'editor') {
         photoJob++
-        setGuesses([])
-        colorHint(null)
+        inspector.photo(null)
       }
       draft.photo = ''
       draft.cut = ''
@@ -1242,14 +1267,15 @@ function handle(a, k, v) {
     case 'put':
       return handle('set', k, 'basket')
     case 'random': {
-      const ids = suggest(db.items, $('[name=seasonPick]')?.value)
-      if (!ids.length) return toast('Для образа нужны чистые верх и низ или платье на выбранный сезон')
+      const tag = k || $('#build')?.dataset.style || $('[name=stylePick]')?.value || ''
+      const ids = suggest(db.items.filter((row) => matchesStyle(row, tag)), $('[name=seasonPick]')?.value)
+      if (!ids.length) return toast('Нужны чистые верх и низ или платье с выбранными параметрами')
       if (mode === 'builder') {
         draft.parts = look('', ids).parts
         focusPart = ids[0]
         return paint()
       }
-      return build(look('', ids))
+      return build(look(aesthetics[tag] || '', ids), tag)
     }
     case 'build':
       return build(l)

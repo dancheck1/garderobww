@@ -94,7 +94,7 @@ const fs = require('node:fs')
       await p.click('.sampleColor')
       assert.equal(
         await p.inputValue('[name=color]'),
-        (await p.getAttribute('.sampleColor', 'data-a')).split(':')[1],
+        (await p.locator('.sampleColor').first().getAttribute('data-a')).split(':')[1],
       )
       const first = p.locator('#guesses [data-type]').first()
       const key = await first.getAttribute('data-type')
@@ -115,7 +115,7 @@ const fs = require('node:fs')
     assert.deepEqual(errors, [])
     assert.deepEqual(external, [])
     console.log(
-      'OK: 3D, tab placeholder, picker, synonyms, back, overrides, offline',
+      'OK: 3D, ideas, picker, synonyms, back, overrides, offline',
       process.env.TEST_PHOTO ? 'and photo hints' : '',
     )
   } finally {
