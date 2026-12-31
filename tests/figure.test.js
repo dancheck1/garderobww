@@ -1,17 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import * as T from '../app/src/main/assets/three.js'
+import { fittingQuality } from '../app/src/main/assets/studio-light.js'
 import { styles } from '../app/src/main/assets/art.js'
 import { item } from '../app/src/main/assets/model.js'
-import { makeFigure } from '../app/src/main/assets/figure.js'
+import { makeFigure, garmentCut, fabricKind } from '../app/src/main/assets/figure.js'
 import { fitBasics, fitOutfit, fitProfile, fitSettings, fitSlot } from '../app/src/main/assets/fitting.js'
 
 test('Примерка сохраняет только совместимые слои и оставляет одну вещь каждого типа', () => {
   const garments=['dress','pants','tee','hoodie','shoe','down','bag','hat','scarf'].map((type)=>item(type))
   const chosen=fitOutfit(garments)
   assert.equal(chosen.bottom.style,'pants')
-  assert.equal(chosen.top.style,'hoodie')
-  assert.equal(Object.keys(chosen).length,7)
+  assert.equal(chosen.top.style,'tee')
+  assert.equal(chosen.mid.style,'hoodie')
+  assert.equal(Object.keys(chosen).length,8)
   const dress=fitOutfit([...garments,garments[0]])
   assert.equal(dress.top.style,'dress')
   assert.ok(!dress.bottom)
@@ -20,7 +21,7 @@ test('Примерка сохраняет только совместимые с
 
 test('Недопустимые параметры аватара сбрасываются без изменения других настроек', () => {
   const initial=fitSettings()
-  assert.deepEqual(fitSettings({height:0,depth:NaN,cut:77,skin:null,eyes:-1,fit:1.5}),initial)
+  assert.deepEqual(fitSettings({height:0,depth:NaN,cut:77,skin:null,eyes:-1,fit:1.5,quality:4,chest:123,legs:87}),initial)
   assert.equal(fitSettings({height:175,cut:-9}).height,175)
   assert.equal(fitSettings({cut:5}).cut,5)
 })
@@ -30,21 +31,75 @@ test('Геометрия всех фасонов, обеих туфель и к�
   assert.equal(types.length,32)
   for (const [k,style] of types.entries()) {
     const person=fitProfile(fitSettings({height:k%2?145:210,shoulders:k%2?86:115,hips:k%2?116:86,
-      depth:k%2?120:83,fit:k%3,face:k%3,cut:k%6,glasses:1}))
+      depth:k%2?120:83,legs:k%2?112:88,chest:k%2?121:84,arms:k%2?85:115,waist:k%2?122:80,fit:k%3,face:k%3,cut:k%6,glasses:1}))
     const outfit={...fitBasics,...fitOutfit([item('down'),item('bag'),item('scarf'),item(style)])}
-    const g=makeFigure(T,person,outfit,k%2===0)
-    try {
-      const {position,normal,color}=g.attributes
-      assert.ok([position,normal,color].every((attribute)=>attribute.array.every(Number.isFinite)),style)
-      assert.ok(g.index.array.every((id)=>id<position.count),style)
-      assert.ok(g.index.count/3<35000,style)
-      assert.ok(g.groups.length<=2)
+    for (const level of [0,1,2]) {
+      const g=makeFigure(person,outfit,k%2===0,level)
+      const {position,normal,color,weave,index}=g
+      assert.ok([position,normal,color,weave].every(a=>a.every(Number.isFinite)),style)
+      assert.equal(position.length,normal.length)
+      assert.equal(position.length/3,color.length/4)
+      assert.equal(color.length,weave.length)
+      assert.ok(index.every(id=>id<position.length/3),style)
+      assert.ok(index.length/3<[35000,62000,70000][level],style+' '+level+': '+index.length/3)
       const sides=new Set()
-      for (let i=0;i<position.count;i++)
-        if (position.getY(i)<1) sides.add(Math.sign(position.getX(i)))
+      let top=0
+      for (let i=0;i<position.length;i+=3) {
+        if (position[i+1]<1) sides.add(Math.sign(position[i]))
+        top=Math.max(top,position[i+1])
+      }
       assert.deepEqual([...sides].sort(),[-1,1],style)
-      g.computeBoundingBox()
-      assert.ok(Math.abs(g.boundingBox.max.y-person.height)<6,style)
-    } finally { g.dispose() }
+      assert.ok(Math.abs(top-person.height)<6,style)
+    }
   }
+})
+
+test('Посадка вещи имеет приоритет, слой пальто расширяется вслед за кардиганом',()=>{
+  const person=fitProfile(fitSettings())
+  const mid={...item('cardigan'),silhouette:'oversize'}
+  const outer={...item('coat'),silhouette:'slim'}
+  assert.equal(garmentCut(mid,person),1)
+  assert.equal(garmentCut(outer,person),-1)
+  assert.equal(garmentCut({...mid,fitPreview:0},person),0)
+  assert.equal(garmentCut(mid,fitProfile(fitSettings({fit:0}))),-1)
+  const shape=(override={},p=person)=>makeFigure(p,{...fitBasics,mid:{...mid,...override},outer})
+  const [a,b]=shape().outerShapes
+  const [,narrow]=shape({fitPreview:-1}).outerShapes
+  assert.ok(b.width>a.width && b.depth>a.depth && b.shellY<a.shellY)
+  assert.ok(b.width>narrow.width && b.depth>narrow.depth)
+  assert.deepEqual(shape({},{...person,fastening:1}).outerShapes.map(s=>s.opening),[true,false])
+  assert.equal(shape({style:'knit'}).outerShapes[0].opening,false)
+  const make=(key,value)=>makeFigure({...person,[key]:value},fitBasics).position
+  for(const key of ['legs','chest','arms','waist','hips','depth','shoulders']){
+    const small=make(key,90),big=make(key,110)
+    assert.ok(small.some((v,i)=>Math.abs(v-big[i])>.5),key)
+  }
+  assert.deepEqual(['tee','jeans','knit','boot'].map(style=>fabricKind({style})),[1,2,3,4])
+  assert.equal(fabricKind({style:'jacket',material:'Кожа'}),4)
+})
+
+test('Автографика снижает нагрузку при медленном вращении, учитывает паузы и ручной выбор',()=>{
+  const low=fittingQuality({cores:2,memory:2,ratio:3})
+  const q=fittingQuality({cores:8,memory:8,ratio:3})
+  assert.equal(low.get(),0)
+  assert.equal(q.get(),2)
+  let t=1000
+  const run=(n,dt)=>{for(let i=0;i<n;i++)q.frame(t+=dt)}
+  run(22,400)
+  assert.equal(q.get(),2)
+  run(12,44)
+  assert.equal(q.get(),1)
+  run(12,40)
+  assert.equal(q.get(),0)
+  run(36,16)
+  assert.equal(q.get(),1)
+  for(const [k,max] of [280000,620000,1240000].entries()){
+    q.set(k+1)
+    run(60,47)
+    assert.equal(q.get(),k)
+    const [w,h]=q.size(1200,860)
+    assert.ok(w*h<=max && Math.abs(w/h-1200/860)<.01)
+  }
+  q.set(0)
+  assert.equal(q.get(),1)
 })

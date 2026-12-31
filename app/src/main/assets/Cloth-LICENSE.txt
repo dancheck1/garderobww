@@ -1,0 +1,6 @@
+Measured surface maps from Poly Haven, CC0. https://polyhaven.com/license
+Converted from 1K JPG OpenGL normal, diffuse and roughness into a four-layer RGBA8 material array.
+https://polyhaven.com/a/cotton_jersey
+https://polyhaven.com/a/denim_fabric_06
+https://polyhaven.com/a/knitted_fleece
+https://polyhaven.com/a/fabric_leather_02

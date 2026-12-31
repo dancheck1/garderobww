@@ -1,101 +1,126 @@
-import { loadThree } from './sky.js'
+import { binary } from './resources.js'
 import { loadImage } from './storage.js'
 import { makeFigure } from './figure.js'
+import { wardrobeVertex, wardrobeFragment, fittingQuality } from './studio-light.js'
 
-// Reuse one small context across visits. No motion loop, lights or extra shadow passes at rest.
-let mirrorRenderer
+let studioRuntime, mirrorRenderer
+async function getStudio(){
+  const [code,cloth]=await Promise.all([binary('ogl.js'),binary('cloth.bin')])
+  const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}))
+  try{return {O:await import(url),cloth:new Uint8Array(cloth)}}
+  finally{URL.revokeObjectURL(url)}
+}
+
+// Share only the WebGL context across visits. A disposed mirror keeps neither
+// wardrobe data nor photo textures. All draws are requested by an interaction.
 export function mirrorView(surface, report) {
-  let T, renderer, scene, camera, garment, paint, geometry, model, base
-  let angle=-16, zoom=0, frame=0, dirty=true, sizeChanged=true, closed=false
-  let person, clothes, active, texture, request=0
-  const label=surface.querySelector('output')
+  let O,renderer,gl,camera,model,program,swatches,artwork
+  let angle=-16,zoom=0,frame=0,dirty=true,sizeChanged=true,closed=false
+  let person,clothes,active,request=0,drag,pending
+  const label=surface.querySelector('.fitDegree output')
   const host=surface.querySelector('.fitCanvas')
-  const unavailable=() => {
-    if (closed) return
+  const quality=fittingQuality({cores:navigator.hardwareConcurrency,memory:navigator.deviceMemory,ratio:devicePixelRatio})
+  const unavailable=()=>{
+    if(closed)return
     host.innerHTML='<p>Для вращения нужен WebGL 2. Откройте примерку в браузере с аппаратным ускорением.</p>'
     surface.classList.add('noMirror')
   }
-  function queue() {
-    if (!closed && renderer && !frame) frame=requestAnimationFrame(draw)
+  const queue=()=>{
+    if(!closed&&program&&!frame&&!document.hidden)frame=requestAnimationFrame(draw)
   }
-  const resize=new ResizeObserver(() => { sizeChanged=true; queue() })
-  function draw() {
+  const resize=new ResizeObserver(()=>{sizeChanged=true;queue()})
+  function draw(time){
     frame=0
-    if (closed || !person || document.hidden) return
+    if(closed||!person||document.hidden||surface.classList.contains('noMirror'))return
     try {
-      if (dirty) {
-        const next=makeFigure(T,person,clothes,!!texture)
-        if (garment) scene.remove(garment)
-        geometry?.dispose()
-        geometry=next
-        garment=new T.Mesh(geometry,texture ? [base,paint] : base)
-        scene.add(garment)
+      if(!dirty&&!sizeChanged && quality.frame(time))dirty=sizeChanged=true
+      const level=quality.get()
+      if(dirty) {
+        const g=makeFigure(person,clothes,!!active,level)
+        const geometry=new O.Geometry(gl,{
+          position:{size:3,data:g.position},normal:{size:3,data:g.normal},
+          color:{size:4,data:g.color},weave:{size:4,data:g.weave},index:{data:g.index}
+        })
+        model?.geometry.remove()
+        model=new O.Mesh(gl,{geometry,program,frustumCulled:false})
+        program.uniforms.detail.value=level+1
+        surface.dataset.triangles=g.index.length/3
+        surface.dataset.level=level
+        const title=['Экономия','Баланс','Детально'][level]
+        const badge=surface.querySelector('.fitQuality')
+        badge.textContent=(person.quality?'':'Авто · ')+title
+        badge.title='Настроить качество графики'
         dirty=false
       }
-      if (sizeChanged) {
-        const w=Math.max(host.clientWidth,1),h=Math.max(host.clientHeight,1)
-        const ratio=Math.min(devicePixelRatio,1.8,Math.sqrt(640000/(w*h)))
-        renderer.setSize(Math.round(w*ratio),Math.round(h*ratio),false)
+      if(sizeChanged) {
+        const [w,h]=quality.size(host.clientWidth,host.clientHeight)
+        if(gl.canvas.width!==w||gl.canvas.height!==h) {
+          renderer.setSize(w,h)
+          gl.canvas.style.cssText='width:100%;height:100%'
+        }
         sizeChanged=false
       }
-      const aspect=renderer.domElement.width/renderer.domElement.height
+      const aspect=gl.canvas.width/gl.canvas.height
       const {height}=person
-      const span=Math.max([height+18,113,63][zoom],[109,96,60][zoom]/aspect)
-      const center=[height/2+1,height-48,height-25][zoom]
-      camera.top=span/2
-      camera.bottom=-span/2
-      camera.left=-span*aspect/2
-      camera.right=span*aspect/2
-      camera.position.set(0,center+22,430)
-      camera.lookAt(0,center,0)
-      camera.updateProjectionMatrix()
-      garment.rotation.y=angle*Math.PI/180
+      const span=Math.max([height+15,113,48,92][zoom],[109,96,44,74][zoom]/aspect)
+      const center=[height/2+1,height-47,height-18,height*.252][zoom]
+      const half=span/2
+      camera.orthographic({top:half,bottom:-half,left:-half*aspect,right:half*aspect,near:.1,far:900})
+      camera.position.set(0,center+(zoom===2?3:18),430)
+      camera.lookAt([0,center,0])
+      model.rotation.y=angle*Math.PI/180
       label.value=Math.round((angle%360+360)%360)%360+'°'
-      renderer.render(scene,camera)
-    } catch (e) {
-      console.warn('3D:',e.message)
-      unavailable()
-    }
+      const base=host.offsetTop+host.clientHeight*(.5+center/span)
+      const shade=surface.querySelector('.fitShadow')
+      shade.style.top=base+'px'
+      shade.style.width=(host.clientHeight*81/span)+'px'
+      shade.style.transform='translate(-50%,-50%) scaleX('+(.74+.26*Math.abs(Math.cos(model.rotation.y)))+')'
+      renderer.render({scene:model,camera,sort:false,frustumCull:false})
+      if(!gl.canvas.isConnected)host.replaceChildren(gl.canvas)
+      surface.dataset.engine='ogl'
+    }catch(error){console.warn('Примерка',error);unavailable()}
   }
-
-  function lost(e) {
+  function lost(e){
     e.preventDefault()
     mirrorRenderer=null
-    renderer=null
     unavailable()
   }
-
-  async function init() {
-    try {
-      T=await loadThree()
-      if (closed) return
-      if (!mirrorRenderer || mirrorRenderer.getContext().isContextLost()) {
+  function cleanup(){
+    if(!gl)return
+    gl.canvas.removeEventListener('webglcontextlost',lost)
+    gl.canvas.remove()
+    model?.geometry.remove()
+    program?.remove()
+    if(swatches)gl.deleteTexture(swatches.texture)
+    if(artwork)gl.deleteTexture(artwork.texture)
+    program=undefined;model=undefined
+  }
+  async function init(){
+    try{
+      const data=await(studioRuntime??=getStudio().catch(e=>{studioRuntime=null;throw e}))
+      if(closed)return
+      O=data.O
+      if(!mirrorRenderer||mirrorRenderer.gl.isContextLost()){
         const canvas=document.createElement('canvas')
-        const context=canvas.getContext('webgl2',{alpha:true,antialias:true,powerPreference:'low-power'})
-        if (!context) return unavailable()
-        mirrorRenderer=new T.WebGLRenderer({canvas,context,alpha:true,antialias:true})
+        if(!canvas.getContext('webgl2',{alpha:true,antialias:true,premultipliedAlpha:true,powerPreference:'low-power'}))
+          return unavailable()
+        mirrorRenderer=new O.Renderer({canvas,alpha:true,antialias:true,premultipliedAlpha:true,webgl:2})
       }
       renderer=mirrorRenderer
-      renderer.domElement.addEventListener('webglcontextlost',lost)
-      host.replaceChildren(renderer.domElement)
-      scene=new T.Scene()
-      camera=new T.OrthographicCamera(-1,1,1,-1,.1,900)
-      scene.add(new T.HemisphereLight(0xfffaf4,0xe2d9f5,1.83))
-      for (const [x,y,z,colour,intensity] of [
-        [-4,6,5,0xfff0de,1.94],[4,2,4,0xe3edff,.69],[3,4,-4,0xfff4e3,2.1],
-      ]) {
-        const light=new T.DirectionalLight(colour,intensity)
-        light.position.set(x,y,z)
-        scene.add(light)
-      }
-      base=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide})
-      paint=base.clone()
+      gl=renderer.gl
+      gl.canvas.addEventListener('webglcontextlost',lost)
+      gl.clearColor(0,0,0,0)
+      camera=new O.Camera(gl)
+      swatches=new O.Texture(gl,{target:gl.TEXTURE_2D_ARRAY,internalFormat:gl.RGBA8,width:320,height:320,length:4,
+        image:data.cloth,flipY:false,wrapS:gl.REPEAT,wrapT:gl.REPEAT,generateMipmaps:true,minFilter:gl.LINEAR_MIPMAP_LINEAR})
+      artwork=new O.Texture(gl,{generateMipmaps:false,minFilter:gl.LINEAR})
+      program=new O.Program(gl,{vertex:wardrobeVertex,fragment:wardrobeFragment,cullFace:null,
+        uniforms:{swatches:{value:swatches},artwork:{value:artwork},detail:{value:1}}})
+      if(!gl.getProgramParameter(program.program,gl.LINK_STATUS))throw Error('WebGL shader')
       resize.observe(host)
-      if (model) update(...model)
-      queue()
-    } catch (e) { unavailable() }
+      if(pending)update(...pending)
+    }catch(e){console.warn('Примерка',e);cleanup();unavailable()}
   }
-
   // Cylindrical front panel, feathered into the selected colour. Never use an
   // uncropped camera image, which can include a person or the surrounding room.
   async function printPanel(row, ticket) {
@@ -122,37 +147,33 @@ export function mirrorView(surface, report) {
       ctx.fillStyle='#ffffff88'
       for (let y=21;y<246;y+=27) ctx.fillRect(0,y,512,8)
     }
-    ctx.globalCompositeOperation='destination-over'
-    ctx.fillStyle=row.color
-    ctx.fillRect(0,0,512,256)
     if (ticket!==request || closed) return
-    texture=new T.CanvasTexture(canvas)
-    texture.colorSpace=T.SRGBColorSpace
-    paint.map=texture
-    paint.needsUpdate=true
-    dirty=true
+    artwork.width=512;artwork.height=256
+    artwork.image=canvas
+    artwork.needsUpdate=true
     queue()
   }
-  function update(settings,items,print) {
-    model=[settings,items,print]
-    person=settings
-    clothes=items
-    dirty=true
-    if (!renderer) return
-    const source=print ? clothes.top : null
-    if (source!==active) {
+  function update(settings,items,print){
+    pending=[settings,items,print]
+    if(person?.quality!==settings.quality){
+      quality.set(settings.quality)
+      sizeChanged=true
+    }
+    person=settings;clothes=items;dirty=true
+    if(!program)return
+    const source=print?clothes.top:null
+    if(source!==active){
       active=source
       const ticket=++request
-      texture?.dispose()
-      texture=null
-      paint.map=null
-      if (source) printPanel(source,ticket).catch(() => {
-        if (ticket===request && !closed) report('Не удалось прочитать принт. Показываем основной цвет.')
+      artwork.image=new Uint8Array(4)
+      artwork.width=artwork.height=1
+      artwork.needsUpdate=true
+      if(source)printPanel(source,ticket).catch(()=>{
+        if(ticket===request&&!closed)report('Не удалось прочитать принт. Показываем основной цвет.')
       })
     }
     queue()
   }
-  let drag
   host.onpointerdown=(e) => {
     if (e.button!==0 || !e.isPrimary) return
     host.setPointerCapture(e.pointerId)
@@ -176,14 +197,7 @@ export function mirrorView(surface, report) {
       cancelAnimationFrame(frame)
       resize.disconnect()
       document.removeEventListener('visibilitychange',queue)
-      renderer?.domElement.removeEventListener('webglcontextlost',lost)
-      renderer?.domElement.remove()
-      geometry?.dispose()
-      texture?.dispose()
-      base?.dispose()
-      paint?.dispose()
-      scene?.clear()
-      renderer?.renderLists.dispose()
+      cleanup()
     },
   }
 }

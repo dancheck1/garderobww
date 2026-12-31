@@ -3,7 +3,7 @@ import { esc, icon } from './controls.js'
 import { mirrorView } from './mirror.js'
 
 const fitSlots = {
-  top:'Верх', bottom:'Низ', shoes:'Обувь', outer:'Слой', head:'На голову', scarf:'Шарф', bag:'Сумка',
+  top:'Верх', bottom:'Низ', shoes:'Обувь', mid:'Слой', outer:'Куртки', head:'На голову', scarf:'Шарф', bag:'Сумка',
 }
 export function fitSlot(row) {
   if (row.style==='cap'||row.style==='hat') return 'head'
@@ -13,17 +13,20 @@ export function fitSlot(row) {
 
 const fitRanges={
   height:['Рост',145,210,180,' см'], shoulders:['Плечи',86,115,100,'%'],
-  hips:['Бёдра',86,116,100,'%'], depth:['Объём',83,120,100,'%'],
+  chest:['Грудь',84,121,100,'%'], waist:['Талия',80,122,100,'%'],
+  hips:['Бёдра',86,116,100,'%'], depth:['Глубина корпуса',83,120,100,'%'],
+  arms:['Объём рук',85,115,100,'%'],legs:['Длина ног',88,112,100,'%'],
 }
 const fitChoices={
   face:['Овальное','Широкое','Узкое'],
   cut:['С пробором','Короткая','Кудри','Каре','Хвост','Волны'],
-  glasses:['Без очков','В очках'], fit:['По фигуре','Обычный','Свободный'],
+  glasses:['Без очков','В очках'], fit:['Slim','Regular','Oversize','По вещам'],
+  quality:['Авто','Экономия','Баланс','Детально'],fastening:['Расстегнуть','Застегнуть'],
   skin:['#f9d6bb','#edb18a','#d99469','#bb744a','#955336','#61372b','#41271f'],
   hair:['#241d26','#4a3028','#764833','#b45c33','#d5a467','#eee1c6','#99959f'],
   eyes:['#57382b','#ac7042','#537b65','#5781ac','#83839b'],
 }
-const fitDefaults={height:180,shoulders:100,hips:100,depth:100,fit:1,face:0,cut:0,glasses:0,skin:1,hair:1,eyes:0}
+const fitDefaults={height:180,shoulders:100,hips:100,depth:100,waist:100,chest:100,legs:100,arms:100,quality:0,fastening:0,fit:3,face:0,cut:0,glasses:0,skin:1,hair:1,eyes:0}
 
 export function fitSettings(source) {
   const values={...fitDefaults}
@@ -36,17 +39,18 @@ export function fitSettings(source) {
 }
 
 export function fitProfile(p) {
-  return {...p,fit:p.fit-1,skin:fitChoices.skin[p.skin],hair:fitChoices.hair[p.hair],eyes:fitChoices.eyes[p.eyes],
+  return {...p,byItem:p.fit===3,fit:p.fit===3?0:p.fit-1,skin:fitChoices.skin[p.skin],hair:fitChoices.hair[p.hair],eyes:fitChoices.eyes[p.eyes],
     blush:['#e9ad97','#d78e76','#bd7258','#a05a42','#81422e','#54291f','#382019'][p.skin],
     cut:['sweep','short','curls','bob','tail','waves'][p.cut]}
 }
 
 const fitSamples = [
-  ['Кэжуал','tee:7384b4','jeans:334664','shoe:fdf6e9'],
-  ['Стрит','hoodie:bf6342','jogger:373746','sneaker:f3eee2','hat:324437'],
+  ['Кэжуал','tee:f8f1df','jeans:50698b','shoe:f0e8d9','jacket:926247'],
+  ['Стрит','hoodie:49675a','jogger:373746','sneaker:f3eee2','hat:324437'],
   ['Классика','shirt:fff6e3','pants:9b8064','blazer:303c52','loafer:462e24'],
   ['Платье','dress:287163','highboot:48332f','bag:c47944'],
   ['Зима','knit:f6ece2','jeans:506684','down:455064','boot:674133','cap:c29268','scarf:ece1cf'],
+  ['Слои','tee:fdf9f2','pants:565b62','cardigan:b39573','coat:38434d','boot:3c3128'],
 ].map(([title,...entries])=>({
   title,items:entries.map((value)=>{
     const [style,color]=value.split(':')
@@ -54,6 +58,7 @@ const fitSamples = [
   }),
 }))
 export const fitBasics={top:{style:'tee',color:'#f9f4e8'},bottom:{style:'pants',color:'#3e4659'},shoes:{style:'sneaker',color:'#fbfaf3'}}
+const middleLayer=row=>['cardigan','shirt','hoodie','sweat','knit','jumper'].includes(row.style)
 export function fitOutfit(items) {
   const chosen={}
   for (const row of items) {
@@ -61,7 +66,8 @@ export function fitOutfit(items) {
     if (!slot) continue
     if (slot==='top' && row.style==='dress') delete chosen.bottom
     if (slot==='bottom' && chosen.top?.style==='dress') delete chosen.top
-    chosen[slot]=row
+    if(slot==='top' && chosen.top && middleLayer(row) && chosen.top!==row) chosen.mid=row
+    else chosen[slot]=row
   }
   return chosen
 }
@@ -79,6 +85,7 @@ export function openFitting(wardrobe, picked, art) {
   let sample=picked.length || rows.length ? -1 : 0
   let chosen=fitOutfit(picked.length ? supported : rows.length ? starter(rows) : presets[0].items)
   let slot=fitSlot(supported[0] || rows[0] || presets[0].items[0])
+  let cuts={}
   let page='outfit', zoom=0, print=true, values=fitSettings(), timer
   function starter(items) {
     const unique=new Map()
@@ -95,9 +102,11 @@ export function openFitting(wardrobe, picked, art) {
   const circle=(name,svg,label)=>button(name,icon(svg,19),'fitRound',undefined,label)
   root.innerHTML=`
     <div class="fitStage" data-zoom="0">
+      <div class="fitShadow"></div>
       <div class="fitCanvas" tabindex="0" role="group" aria-label="Модель. Вращайте пальцем или стрелками на клавиатуре"></div>
-      <div class="fitTop"><h2 id="fitTitle">3D-примерка</h2>${circle('exit','x','Закрыть примерку')}</div>
+      <div class="fitTop"><div><h2 id="fitTitle">Примерочная</h2><button class="fitQuality" type="button" data-fit="graphics">Авто</button></div>${circle('exit','x','Закрыть примерку')}</div>
       <div class="fitScale">${circle('zoomIn','plus','Приблизить')}${circle('zoomOut','minus','Отдалить')}</div>
+      <div class="fitFocus">${button('focus:0','Рост','',true)}${button('focus:1','Верх','',false)}${button('focus:3','Низ','',false)}</div>
       <div class="fitSpin">
         ${circle('left','chevron-left','Повернуть влево')}
         ${button('front',icon('rotate-cw',16)+'<output>344°</output>','fitDegree',undefined,'Вид спереди')}
@@ -124,11 +133,17 @@ export function openFitting(wardrobe, picked, art) {
   const canPrint=()=>['tee','long','sweat','hoodie','tank','polo','shirt','blouse'].includes(chosen.top?.style) &&
     !!((chosen.top.view==='cut' && chosen.top.cut) || chosen.top.stripe)
   function redraw() {
-    viewer.update(fitProfile(values),{...fitBasics,...chosen},print && canPrint())
+    const styled={...fitBasics,...chosen}
+    for(const [key,cut] of Object.entries(cuts)){
+      if(styled[key])styled[key]={...styled[key],fitPreview:cut}
+    }
+    viewer.update(fitProfile(values),styled,print && canPrint())
   }
   function focus(level) {
-    zoom=Math.max(0,Math.min(2,level))
-    el('[data-fit=zoomIn]').disabled=zoom===2
+    zoom=Math.max(0,Math.min(3,level))
+    for(const b of root.querySelectorAll('.fitFocus button'))
+      b.setAttribute('aria-pressed',b.dataset.fit==='focus:'+zoom)
+    el('[data-fit=zoomIn]').disabled=zoom>=2
     el('[data-fit=zoomOut]').disabled=zoom===0
     viewer.focus(zoom)
   }
@@ -143,7 +158,9 @@ export function openFitting(wardrobe, picked, art) {
   function settings() {
     if (page==='face') return rowOf('face','Лицо')+rowOf('skin','Тон кожи',true)+rowOf('cut','Причёска')+
       rowOf('hair','Цвет волос',true)+rowOf('eyes','Цвет глаз',true)+rowOf('glasses','Очки')
-    return rowOf('fit','Крой одежды')+Object.entries(fitRanges).map(([k,[title,min,max,,unit]])=>
+    return rowOf('fit','Посадка комплекта')+rowOf('quality','Качество графики')+
+      '<p>«Авто» подбирает разрешение и детализацию при вращении. «По вещам» учитывает силуэт из карточки каждой вещи.</p>'+
+      Object.entries(fitRanges).map(([k,[title,min,max,,unit]])=>
       `<label class="fitSlider">${title}<output>${values[k]}${unit}</output>
       <input type="range" min="${min}" max="${max}" data-size="${k}" value="${values[k]}"></label>`).join('')+
       '<p>100% — исходные пропорции аватара. Примерка показывает силуэт и сочетание цветов. Размер и натяжение ткани она не рассчитывает.</p>'
@@ -151,23 +168,31 @@ export function openFitting(wardrobe, picked, art) {
 
   function clothing() {
     const active=chosen[slot]
-    const layers=Object.keys(fitSlots).filter((key)=>!rows.length || ['top','bottom','shoes','outer'].includes(key) ||
+    const layers=Object.keys(fitSlots).filter((key)=>!rows.length || ['top','bottom','shoes','outer','mid'].includes(key) ||
       chosen[key] || rows.some((r)=>fitSlot(r)===key))
-    const pool=rows.filter((r)=>fitSlot(r)===slot)
+    const accepts=r=>slot==='mid'?middleLayer(r)&&r!==chosen.top:fitSlot(r)===slot&&r!==chosen.mid
+    const pool=rows.filter(accepts)
     const garment=(row,label,code,selected)=>button(code,
       '<span>'+(row.id ? art(row) : drawing(row))+'</span><b>'+esc(label)+'</b>','fitItem',selected)
     const base=fitBasics[slot]
     const basic=base ? garment(base,'Базовое','remove',!active) :
       button('remove','<span>'+icon('x')+'</span><b>Без вещи</b>','fitItem',!active)
     const itemList=pool.map((row)=>garment(row,row.name,'item:'+row.id,active===row)).join('')
-    const extra=rows.length ? (active && !active.id ? garment(active,'Пример','example',true) : '') :
-      samples.map((row,i)=>fitSlot(row)===slot ? garment(row,row.name,'demo:'+i,row===active) : '').join('')
+    const extra=rows.length && !(slot==='mid'&&!pool.length) ? (active && !active.id ? garment(active,'Пример','example',true) : '') :
+      samples.map((row,i)=>accepts(row) &&
+        (row===active || !samples.some((other,j)=>other.style===row.style && accepts(other) && (other===active||j<i))) ?
+        garment(row,row.name,'demo:'+i,row===active) : '').join('')
     return `
       <h3 class="fitCaption">Готовые примеры</h3>
       <div class="fitPresets">${presets.map(({title},i)=>button('sample:'+i,title,'',sample===i)).join('')}</div>
       <h3 class="fitCaption">${rows.length?'Мой шкаф':'Соберите свой вариант'}</h3>
       <div class="fitSlots">${layers.map((key)=>button('slot:'+key,fitSlots[key],'',slot===key)).join('')}</div>
       <div class="fitRack">${basic+extra+itemList}</div>
+      ${['top','mid','bottom','outer'].includes(slot)&&(active||base)&&!(slot==='bottom'&&chosen.top?.style==='dress') ?
+        '<div class="fitCut"><b>Посадка</b>'+['Общая','Slim','Regular','Oversize'].map((v,n)=>
+          button('ease:'+n,v,'',n===0?cuts[slot]==null:cuts[slot]===n-2)).join('')+'</div>':''}
+      ${(slot==='outer'&&chosen.outer||slot==='mid'&&['shirt','cardigan'].includes(chosen.mid?.style)&&!chosen.outer)?rowOf('fastening','Застёжка'):''}
+      ${slot==='mid'&&!pool.length&&!extra?'<p>Добавьте в шкаф кардиган, рубашку, свитер, худи или свитшот для второго слоя.</p>':''}
       ${canPrint() ? button('print',icon(print?'check':'image',16)+(chosen.top.view==='cut' && chosen.top.cut?'Принт с фото':'Полоски'),'fitPrint',print):''}
       ${active && !active.id ? '<div class="fitSwatches fitFabric">'+dyes.map((c,i)=>
         button('fabric:'+i,'<span style="background:'+c+'"></span>','',active.color===c,'Цвет вещи '+(i+1))).join('')+'</div>':''}
@@ -208,7 +233,16 @@ export function openFitting(wardrobe, picked, art) {
       case 'right': return viewer.turn(45)
       case 'front': return viewer.turn(0)
       case 'zoomIn': return focus(zoom+1)
-      case 'zoomOut': return focus(zoom-1)
+      case 'zoomOut': return focus(zoom===3?0:zoom-1)
+      case 'focus': return focus(+id)
+      case 'graphics':
+        page='body'
+        show()
+        return
+      case 'ease':
+        if(+id===0)delete cuts[slot]
+        else cuts[slot]=+id-2
+        break
       case 'page':
         page=id
         el('.fitReport').textContent=''
@@ -222,6 +256,7 @@ export function openFitting(wardrobe, picked, art) {
         return
       case 'sample':
         sample=Number(id)
+        cuts={}
         chosen=fitOutfit(presets[sample].items)
         slot='top'
         focus(0)
@@ -232,19 +267,25 @@ export function openFitting(wardrobe, picked, art) {
       case 'demo':
       case 'item': {
         const row=key==='demo' ? samples[Number(id)] : rows.find((i)=>i.id===id)
-        chosen=fitOutfit([...Object.values(chosen),row])
+        if(!row)return
+        if(slot==='top'&&row.style==='dress')delete chosen.bottom
+        if(slot==='bottom'&&chosen.top?.style==='dress')delete chosen.top
+        chosen[slot]=row
+        delete cuts[slot]
         sample=-1
         break
       }
       case 'remove':
         delete chosen[slot]
+        delete cuts[slot]
         if (slot==='bottom' && chosen.top?.style==='dress') delete chosen.top
         sample=-1
         break
       case 'print': print=!print; break
       case 'example': return
       case 'reset':
-        for (const k of page==='face'?['skin','eyes','hair','cut','glasses','face']:['fit',...Object.keys(fitRanges)])
+        if(page==='body')cuts={}
+        for (const k of page==='face'?['skin','eyes','hair','cut','glasses','face']:['fit','fastening','quality',...Object.keys(fitRanges)])
           values[k]=fitDefaults[k]
         remember()
         break

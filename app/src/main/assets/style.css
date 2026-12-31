@@ -2132,23 +2132,26 @@ header .fitLink { margin: 0; min-height: 40px; font-size: 13px; padding: 8px 11p
 }
 #fitting::backdrop { background: #19192b8c; backdrop-filter: none; }
 .fitStage {
+  container-type: inline-size;
   position: relative;
   min-height: 0;
   overflow: hidden;
   isolation: isolate;
-  background: radial-gradient(ellipse at 38% 30%, #fffdf6, transparent 62%),
-    linear-gradient(155deg,#e7e4f6, #e1e1f4 67%,#eeedf8);
+  background: radial-gradient(ellipse at 37% 27%, #fcfbf7, transparent 72%),
+    linear-gradient(180deg,#d9d9db, #e1e0e0 66%,#d1d0d1 93%,#d8d7d9);
 }
-.fitStage:before {
-  content: '';
-  position: absolute;
-  width: 45%;
-  height: 10%;
-  left: 28%;
-  bottom: calc(44px - 1%);
-  background: radial-gradient(ellipse closest-side,#52477138,#60588a18 62%,transparent);
+.fitShadow {
+  position:absolute;
+  height: 7%;
+  pointer-events:none;
+  left:50%;
+  background:radial-gradient(ellipse closest-side,#28212955 0%,#3d333c33 46%,transparent);
 }
-.fitStage:not([data-zoom="0"]):before, .noMirror:before { display:none; }
+.fitShadow:after {
+  content:""; position:absolute; inset:24% 4% 29% 14%;
+  background:radial-gradient(ellipse closest-side,#31293532,transparent);
+}
+.fitStage:not([data-zoom="0"]) .fitShadow,.noMirror .fitShadow {display:none;}
 .fitStage:not([data-zoom="0"]) .fitCanvas { bottom: 0; }
 @media (max-width: 759px) and (min-height: 531px) {
   .fitCaption { display:none; }
@@ -2168,12 +2171,24 @@ header .fitLink { margin: 0; min-height: 40px; font-size: 13px; padding: 8px 11p
 .fitCanvas p { margin: 68px 18% 0 8%; line-height: 1.55; }
 .fitTop, .fitSpin, .fitScale { display: flex; gap: 7px; position: absolute; align-items: center; }
 .fitTop { top: max(13px,env(safe-area-inset-top)); left: 17px; right: 14px; justify-content: space-between; pointer-events: none; }
-.fitTop h2 { font-size: 16px; letter-spacing: -.5px; background: #ffffffa6; padding: 8px 12px; border-radius: 18px; }
+.fitTop h2 { font-size: 16px; letter-spacing: -.5px; padding: 0; margin:0; color:#2f2c39; }
+.fitTop div { text-align:left; }
+.fitQuality { padding:5px 0; font-size:11px; color:#534c61; line-height:1.35; }
+.fitQuality:before { content:''; width:6px; height:6px; border-radius:50%; background:#47775c; }
+.fitStage:not([data-zoom="0"]) .fitTop div {visibility:hidden;}
+.fitFocus { position:absolute; bottom:8px; left:12px; display:flex; background:#ffffffaf; border-radius:24px; padding:3px; }
+.fitFocus button { border-radius:24px; font-size:12px; min-height:32px; padding:6px 11px; }
+.fitFocus button[aria-pressed=true] {background:#393252; color:white;}
+.noMirror .fitFocus {display:none}
+.fitCut {display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:6px 0 11px;}
+.fitCut b {font-size:12px;margin-right:5px;}
+.fitCut button {padding:8px; font-size:12px; min-height:36px;border-radius:11px;background:#f4f3f8;}
+.fitCut [aria-pressed=true] {background:#eae6ff;color:#4b34a2;}
 .fitTop button { pointer-events: auto; }
-.fitSpin { left: 50%; transform: translateX(-50%); bottom: 8px; }
+.fitSpin { right: 12px; bottom: 8px; gap:5px; }
 .fitScale { right: 14px; top: 50%; transform: translateY(-50%); flex-direction: column; }
 .fitRound, .fitDegree { width: 38px; height: 38px; background: #ffffffdb; border-radius: 24px; box-shadow: 0 2px 6px #3723620a; }
-.fitDegree { width: 94px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.fitDegree { width: 78px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .fitRound:hover, .fitDegree:hover { background:#fff; }
 .noMirror .fitScale, .noMirror .fitSpin { display:none; }
 .fitReport:not(:empty) {
@@ -2261,16 +2276,38 @@ header .fitLink { margin: 0; min-height: 40px; font-size: 13px; padding: 8px 11p
     grid-template-columns: minmax(0,1.35fr) minmax(300px,1fr); grid-template-rows: minmax(0,1fr); }
   .fitDock { border-radius:0; padding:22px 19px 0; }
   .fitPanel { padding-top:20px; }
-  .fitStage:before { bottom: 43px; }
+  .fitFocus { bottom:14px;left:19px; }
   .fitTop h2 { font-size:18px; }
   .fitItem { flex-basis:92px; }
   .fitPanel .fitRack, .fitPanel .fitSlots, .fitPanel .fitPresets { flex-wrap:wrap; }
   .fitPanel .fitRack { align-content:flex-start; row-gap:17px; }
   .fitPanel .fitCaption { margin-top:16px; }
-  .fitSpin { bottom:14px; }
+  .fitSpin { bottom:14px;right:19px; }
+}
+@container (max-width: 370px) {
+  .fitTop {left:10px;right:9px;}
+  .fitTop h2 {font-size:13px;}
+  .fitFocus {left:5px;}
+  .fitFocus button {font-size:11px;padding:6px 8px;}
+  .fitSpin {right:5px;gap:3px;}
+  .fitDegree {width:64px;}
+}
+@container (max-width: 300px) {
+  .fitTop h2,.fitDegree svg {display:none;}
+  .fitDegree {width:39px;font-size:11px;}
+  .fitSpin .fitRound {width:34px;}
+  .fitQuality {font-size:10px;}
+  .fitFocus button {padding:6px;}
 }
 @media (max-width: 370px) {
-  .fitTop h2 { font-size: 13px; padding:6px 8px; }
+  .fitTop h2 { font-size: 13px; }
+  .fitFocus { left:5px; }
+  .fitFocus button { font-size:11px; padding:6px 8px; }
+  .fitSpin { right:5px;gap:3px; }
+  .fitDegree { width:70px; }
+  .fitCut {gap:3px;}
+  .fitCut b {width:100%;}
+  .fitCut button {flex-grow:1;}
   .fitScale { right:6px; }
   .fitItem { flex-basis:70px; }
   .fitItem > span { height:82px; padding:2px; }
