@@ -1,3 +1,4 @@
+import { zoneFor } from './inspiration.js'
 import { binary } from './resources.js'
 import { loadImage, cacheVector, savedVector, vectorRevision } from './storage.js'
 import { captions } from './captions.js'
@@ -16,7 +17,7 @@ async function captionTable() {
   return textTable
 }
 
-async function clipPixels(src, reference = false) {
+async function clipPixels(src, crop) {
   const img = new Image()
   img.src = src
   await img.decode()
@@ -26,10 +27,12 @@ async function clipPixels(src, reference = false) {
   ctx.fillStyle = '#fff'
   ctx.fillRect(0,0,224,224)
   // Fit the whole inspiration photo. Product shots use FitCheck's central crop.
-  const scale = 224 / (reference ? Math.max : Math.min)(img.width, img.height)
-  const w = Math.round(img.width * scale), h = Math.round(img.height * scale)
+  const [x,y,width,height] = crop || [0,0,1,1]
+  const iw = img.width*width, ih = img.height*height
+  const scale = 224 / (crop ? Math.max : Math.min)(iw,ih)
+  const w = Math.round(iw*scale), h = Math.round(ih*scale)
   ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(img, (224-w)/2, (224-h)/2, w, h)
+  ctx.drawImage(img,img.width*x,img.height*y,iw,ih,(224-w)/2,(224-h)/2,w,h)
   const rgba = ctx.getImageData(0,0,224,224).data
   const size = 224 * 224
   const pixels = new Float32Array(size * 3)
@@ -127,15 +130,22 @@ export async function analyzeLooks(sets, reference, tag, signal, progress) {
     else pending.push(i)
   }
   progress(pending.length ? 'Загружаем FashionCLIP…' : 'Сравниваем образы…')
-  const worker = await createSession(!!pending.length || !!reference, signal)
+  const zones = reference ? [...new Set(['all',...items.map(zoneFor)])]
+    .filter((name)=>reference.crops[name] && !reference.embeddings.has(name)) : []
+  const worker = await createSession(!!pending.length || !!zones.length,signal)
   try {
-    async function encode(src, full) {
-      const pixels = await clipPixels(src,full)
+    async function encode(src, crop) {
+      const pixels = await clipPixels(src,crop)
       const vector = await invokeModel(worker, { pixels }, signal)
       if (vector.length !== 512 || !vector.every(Number.isFinite)) throw Error('Ошибка признаков фото')
       return vector
     }
-    const ref = reference ? await encode(reference,true) : null
+    for (const [n,name] of zones.entries()) {
+      progress('Сравниваем с примером · '+(n+1)+' из '+zones.length)
+      const embedding = await encode(reference.src,reference.crops[name])
+      reference.embeddings.set(name,embedding)
+    }
+    const ref = reference && reference.embeddings.get('all')
     for (const [k,i] of pending.entries()) {
       progress('Анализ фото · ' + (k+1) + ' из ' + pending.length)
       const field = i.cut ? 'cut' : 'photo'
@@ -148,7 +158,9 @@ export async function analyzeLooks(sets, reference, tag, signal, progress) {
     for (const item of items) {
       const image = vectors.get(item.id)
       if (ref) {
-        const similarity = dot(image || table.get(item.style+'/'+colorName(item.color)), ref)
+        const embedding = image || table.get(item.style+'/'+colorName(item.color))
+        const region = reference.embeddings.get(zoneFor(item))
+        const similarity = region ? .38*dot(embedding,ref) + .62*dot(embedding,region) : dot(embedding,ref)
         const scores = image ? referenceScores : referenceText
         scores.set(item.id, similarity)
       }

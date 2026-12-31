@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/model.test.js tests/figure.test.js",
+    "test": "node --test tests/model.test.js tests/figure.test.js tests/stylist.test.js",
     "ui": "node tests/ui.cjs",
     "test:release": "node tests/release.cjs"
   },

@@ -31,7 +31,7 @@ async function binary(name){
 ''']
 common = ['icons','controls','art','storage','images','traits','model','sky','figure-mesh',
           'portrait','figure','mirror','fitting']
-full = ['photo','weather','studio','picker','inspector','captions','vision','recommend','taste','ideas','app']
+full = ['photo','weather','studio','picker','inspector','captions','catalog','samples','patterns','inspiration','vision','recommend','taste','ideas','app']
 for name in common + ([] if fitting else full):
     code = read(name + '.js')
     code = re.sub(r"import \{[^}]*\} from '[^']+'", '', code)
@@ -62,4 +62,7 @@ with output.open('w', encoding='utf8', newline='\n') as stream:
         stream.write(f'<script type="application/octet-stream" id="asset-{name}">')
         stream.write(encoded(name))
         stream.write('</script>\n')
+    if not fitting:
+        for pic in sorted(assets.glob('taste-*.jpg')):
+            stream.write(f'<script type="application/octet-stream" id="asset-{pic.name}">data:image/jpeg;base64,{encoded(pic.name)}</script>\n')
     stream.write('</body>'+after)

@@ -1919,6 +1919,29 @@ img[data-image]:not([src])[alt=""] { opacity: 0; }
   font-size: 13px;
   padding: 7px 0;
 }
+.stylistMode {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  background: #e4e0f6;
+  padding: 4px;
+  margin-top: 9px;
+  border-radius: 16px;
+  gap: 3px;
+}
+.stylistMode button {
+  min-height: 43px;
+  padding: 6px 4px;
+  font-size: 13px;
+  border-radius: 12px;
+  color: #5a5381;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.stylistMode [aria-pressed=true] {
+  background: #fff;
+  color: #5738af;
+  box-shadow: 0 2px 6px #37236f16;
+}
 .stylist .pair { margin: 11px 0 0; gap: 10px; }
 .stylist .pair label, .stylist .pair button { margin: 0; }
 .stylist .pair select {
@@ -1951,7 +1974,11 @@ img[data-image]:not([src])[alt=""] { opacity: 0; }
   font-size: 13px;
   font-weight: 650;
 }
-.inspiration img { width: 52px; height: 62px; object-fit: cover; border-radius: 10px; }
+.inspiration { display: grid; grid-template-columns: 54px minmax(0,1fr) 40px; }
+.inspiration img { width: 54px; height: 72px; object-fit: contain; border-radius: 10px; }
+.inspiration label { margin: 0; min-width: 0; font-size: 12px; }
+.inspiration select { margin: 4px 0 0; padding: 6px; min-height: 42px; width: 100%; font-size: 14px; }
+.inspiration small { grid-column: 1/-1; font-weight: 500; line-height: 1.4; color: var(--muted); }
 .pinRow { margin-bottom: 12px; padding: 4px 0 13px; border-bottom: 1px solid var(--line); }
 .pinRow label { flex: 1; margin: 0; }
 .pinRow select { width: 100%; }
@@ -1973,7 +2000,7 @@ img[data-image]:not([src])[alt=""] { opacity: 0; }
   display: flex;
   flex-direction: column;
 }
-.lookBoard, .moodSwipe {
+.lookBoard {
   display: grid;
   grid-template-columns: repeat(6,minmax(0,1fr));
   grid-template-rows: repeat(2, minmax(0,1fr));
@@ -1984,7 +2011,7 @@ img[data-image]:not([src])[alt=""] { opacity: 0; }
 }
 .proposal:nth-child(2) .lookBoard { background: linear-gradient(145deg,#fffdfa,#f6ece2); }
 .proposal:nth-child(3) .lookBoard { background: linear-gradient(145deg,#f9fefb,#e5f1ee); }
-.lookPart, .moodSwipe > div { grid-column: span 3; min-height: 0; position: relative; }
+.lookPart { grid-column: span 3; min-height: 0; position: relative; }
 .lookPart i {
   position: absolute;
   top: 0;
@@ -1997,7 +2024,7 @@ img[data-image]:not([src])[alt=""] { opacity: 0; }
 .n1 .lookPart { grid-area: 1 / 1 / 3 / 7; }
 .n2 .lookPart, .n3 .lookPart:first-child { grid-row: span 2; }
 .n5 .lookPart:nth-child(n+3) { grid-column: span 2; }
-.lookPart .garment, .moodSwipe svg { width: 100%; height: 100%; object-fit: contain; }
+.lookPart .garment { width: 100%; height: 100%; object-fit: contain; }
 .proposalBody { padding: 16px; display: flex; flex-direction: column; flex: 1; }
 .proposalBody h3 { margin: 0; font-size: 16px; line-height: 1.4; }
 .proposalBody .proposalMeta { margin-top: auto; padding: 12px 0; font-size: 11px; color: var(--muted); }
@@ -2010,8 +2037,43 @@ img[data-image]:not([src])[alt=""] { opacity: 0; }
 .tasteTop span { font-size: 13px; color: var(--muted); }
 #taste { overflow: hidden; }
 #taste progress { width: 100%; accent-color: var(--violet); margin: 12px auto; height: 9px; }
-.moodSwipe { border-radius: 20px; touch-action: pan-y; cursor: grab; user-select: none; }
-.moodSwipe svg { pointer-events: none; }
+.moodSwipe {
+  height: clamp(200px, 42vh, 408px);
+  position: relative;
+  background: #eeedf6;
+  border-radius: 20px;
+  overflow: hidden;
+  touch-action: pan-y;
+  cursor: grab;
+  user-select: none;
+}
+.moodSwipe img { width: 100%; height: 100%; position: absolute; inset: 0; pointer-events: none; }
+.shotBackdrop { object-fit: cover; filter: blur(12px); opacity: .46; }
+.lookShot { object-fit: contain; }
+.shotCredit {
+  position: absolute;
+  bottom: 9px;
+  right: 9px;
+  border-radius: 10px;
+  padding: 4px 9px;
+  font-size: 10px;
+  color: white;
+  background: #171326a8;
+  pointer-events: none;
+}
+.shotCaption { margin: 12px 0 0; font-size: 16px; font-weight: 650; }
+#taste p { margin: 7px auto 13px; font-size: 13px; line-height: 1.4; }
+@media (max-height: 660px) {
+  .moodSwipe { height: clamp(150px,30vh,202px); }
+  #taste progress { margin: 6px auto; height: 6px; }
+  .shotCaption { margin-top: 6px; font-size: 14px; }
+  #taste p { margin: 4px auto 7px; font-size: 12px; }
+}
+@media (max-width: 380px) {
+  .stylistMode button, .inspiration select { font-size: 12px; }
+  .inspiration { grid-template-columns: 42px minmax(0,1fr) 36px; }
+  .inspiration img { width: 42px; }
+}
 .tasteControls { justify-content: space-around; margin-top: 12px; }
 @media (max-width: 380px) {
   .stylist, .proposalBody { padding: 12px; }
@@ -2027,8 +2089,8 @@ img[data-image]:not([src])[alt=""] { opacity: 0; }
   .stylist .pair, .stylist .full { margin: 0; grid-column: auto; }
   .stylist .pair .secondary { min-height: 48px; }
   .stylist .full { min-height: 48px; }
-  .stylist .inspiration, .stylist .pinSummary { grid-row: 4; }
-  .stylist .pinSummary + .inspiration { grid-row: 5; }
+  .stylistMode { margin-top: 0; }
+  .stylist .inspiration, .stylist .pinSummary { margin-top: 0; }
   #aiProgress:empty { display: none; }
 }
 

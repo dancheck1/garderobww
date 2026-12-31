@@ -8,6 +8,8 @@ import { aesthetics, colorName, matchesStyle, styleTags } from './traits.js'
 import { showStudio } from './studio.js'
 import { fitSlot, openFitting } from './fitting.js'
 import { createIdeas } from './ideas.js'
+import { silhouettes } from './patterns.js'
+import { readReference } from './inspiration.js'
 import { addReaction, signature } from './recommend.js'
 import { showSky } from './sky.js'
 import { readPhoto, recognizeType, imageContext, retouch, encodeMask } from './photo.js'
@@ -572,6 +574,7 @@ function formItem(i, isEdit, preset = false) {
  ${input('Своя полка · необязательно', 'customType', i.customType, 'placeholder="Например, офисные рубашки" maxlength="50"')}
 
  <div class="pair">${input('Размер', 'size', i.size, 'placeholder="M, 46, 32/34"')}${select('Сезон', 'season', opts(seasons), i.season)}</div>
+ ${select('Силуэт','silhouette',silhouettes,i.silhouette || '')}
  ${input('Состав', 'material', i.material, 'placeholder="95% хлопок, 5% эластан"')}
  <h3>Для подбора по погоде</h3>
  ${select('Насколько тёплая вещь', 'warmth', { 1: 'Лёгкая', 2: 'Умеренно лёгкая', 3: 'Средняя', 4: 'Тёплая', 5: 'Очень тёплая' }, String(i.warmth))}
@@ -1095,7 +1098,8 @@ function settings() {
    <p id="offlineStatus" role="status"></p>
    <button id="checkUpdate" type="button" class="secondary full">${icon('refresh-cw',18)}Проверить обновления</button>
  </div>
- <p>Шкаф · 3.4 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>
+ <p>Шкаф · 3.5 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>
+ <p>База сочетаний — Fashionpedia Consortium, разметка 2020, CC BY 4.0. Отбор и группировка по типу и крою. Фотографии теста — Burst by Shopify.</p>
  <p>FashionCLIP · Patrick John Chia, MIT. FitCheck OutfitTransformer · Erenalp Tunay, CC BY-NC 4.0. Для некоммерческого использования.</p>`,
   )
   const status = $('#offlineStatus')
@@ -1471,7 +1475,8 @@ document.addEventListener('change', async (e) => {
   try {
     if (target.id === 'inspiration') {
       const { photo } = await readPhoto(file, false)
-      if (target.isConnected) planner.update('reference',photo)
+      const source = await readReference(photo)
+      if (target.isConnected) planner.update('reference',source)
       return
     }
     if (target.id === 'restore') {

@@ -30,7 +30,7 @@ const cues = [
   ['classic', /old money|олд мани|кашемир|cashmere|твид/],
   ['minimal', /минимал|без принта|однотон/],
 ]
-function rgbOf(hex) {
+export function rgbOf(hex) {
   return [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16))
 }
 

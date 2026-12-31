@@ -1,3 +1,4 @@
+import { framingChoices, referenceHints } from './inspiration.js'
 import { action, btn, esc, icon, opts, round, select } from './controls.js'
 import { styles } from './art.js'
 import { aesthetics } from './traits.js'
@@ -7,7 +8,7 @@ import { analyzeLooks } from './vision.js'
 import { addReaction, candidates, explanation, occasions, rankLooks, signature } from './recommend.js'
 
 export function createIdeas({ state, forecastNow, render, modal, close, commit, toast, art, log, seasons, tryOn }) {
-  const defaults = () => ({tag:'', occasion:'any', season:'Любой', pinned:[], excluded:[], useWeather:true})
+  const defaults = () => ({tag:'', mode:'personal', framing:'whole', occasion:'any', season:'Любой', pinned:[], excluded:[], useWeather:true})
   let query = defaults(), reference = '', results = [], needsCoat = false
   let status = '', run, currentWeather
   const byId = (id) => state().items.find((row) => row.id === id)
@@ -70,6 +71,10 @@ export function createIdeas({ state, forecastNow, render, modal, close, commit, 
       <div class="profileBar">${taste}
         ${resetButton}
       </div>
+      <div class="stylistMode" role="group" aria-label="Цель подбора">
+        <button type="button" data-a="ai-mode:personal" aria-pressed="${query.mode==='personal'}">В моём стиле</button>
+        <button type="button" data-a="ai-mode:explore" aria-pressed="${query.mode==='explore'}">Хочу попробовать новое</button>
+      </div>
       <div class="pair">
         ${select('Повод','ai-occasion',occasions,query.occasion)}
         ${select('Стиль','ai-tag',{ '':'Любой',...aesthetics },query.tag)}
@@ -84,7 +89,12 @@ export function createIdeas({ state, forecastNow, render, modal, close, commit, 
         <label class="secondary">${icon('image',18)}${reference ? 'Другое фото' : 'По фото'}<input hidden type="file" id="inspiration" accept="image/*"></label>
       </div>
       ${pins || excluded ? '<p class="pinSummary">'+[pins && 'Закреплено · '+pins,excluded].filter(Boolean).join(' / ')+'</p>' : ''}
-      ${reference ? `<div class="inspiration"><img src="${reference}" alt="Пример образа"><span>Искать похожий образ</span>${round('ai-clear','x','Убрать пример')}</div>` : ''}
+      ${reference ? `<div class="inspiration">
+        <img src="${reference.src}" alt="Пример образа">
+        ${select('Кадр для сравнения','ai-framing',framingChoices,query.framing)}
+        ${round('ai-clear','x','Убрать пример')}
+        <small>${query.framing==='whole' ? 'Для коллажа вещей или крупного плана.' : 'Сравним верх и низ отдельно. Выберите «Весь кадр» для фото одной вещи.'}</small>
+      </div>` : ''}
       ${run ? action('ai-stop','x','Остановить','secondary full') :
         action('ai-start','sparkles',results.length ? 'Подобрать заново' : 'Подобрать образы','primary full')}
       <div id="aiProgress" role="status">${esc(status)}</div>
@@ -116,6 +126,8 @@ export function createIdeas({ state, forecastNow, render, modal, close, commit, 
       opts.excluded = [...query.excluded, replace.id]
       close()
     } else stop()
+    const frame = reference && reference.frames[opts.framing]
+    if (frame) opts.referenceHints = referenceHints(frame,db.items)
     const pool = candidates(db,opts)
     if (current && !pool.error) {
       const group = styles[byId(replace.id).style][1]
@@ -142,7 +154,7 @@ export function createIdeas({ state, forecastNow, render, modal, close, commit, 
       if (element) element.textContent = text
     }
     try {
-      signals = await analyzeLooks(pool.ranked.map((r) => r.items), reference, opts.tag, controller.signal, progress)
+      signals = await analyzeLooks(pool.ranked.map((r) => r.items), frame, opts.tag, controller.signal, progress)
     } catch (e) {
       if (controller.signal.aborted) return
       console.warn('Подбор по параметрам:', e.message)
@@ -161,7 +173,7 @@ export function createIdeas({ state, forecastNow, render, modal, close, commit, 
       next[replace.index] = picks[0]
     }
     const note = degraded ? 'Анализ фото недоступен. Подбор выполнен по параметрам вещей.' :
-      reference ? 'Учтено сходство с примером по фото и описаниям вещей.' :
+      frame ? (frame.crops.top ? 'Учтено сходство с примером по зонам и цветам.' : 'Учтено сходство с примером по фото и описаниям вещей.') :
       !signals.fit?.size && picks.some((r) => r.items.some((i) => !i.photo && !i.cut))
         ? 'Для оценки FitCheck добавьте фото всем вещам комплекта.' : ''
     status = ''
@@ -185,6 +197,10 @@ export function createIdeas({ state, forecastNow, render, modal, close, commit, 
     const refresh = () => { stop(); render() }
     switch (code) {
       case 'start': return generate()
+      case 'mode':
+        if (key===query.mode) return
+        query.mode = key
+        return refresh()
       case 'quiz': return tasteQuiz(db,modal,commit,refresh)
       case 'reset':
         return modal('Сбросить предпочтения?',
@@ -250,7 +266,10 @@ export function createIdeas({ state, forecastNow, render, modal, close, commit, 
     },
     update(name,value) {
       stop()
-      if (name === 'reference') reference = value
+      if (name === 'reference') {
+        reference = value
+        query.framing = value.initial
+      }
       else query[name] = value
       render()
     },
