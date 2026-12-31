@@ -262,3 +262,26 @@ export function validate(data, stored = false) {
   }
   return data
 }
+
+// Count calendar days once, even when a garment was worn twice on the same day.
+export function monthlyWear(items, month) {
+  const days = new Set(), used = [], unused = []
+  let washes = 0, highest = null
+  for (const item of items) {
+    const sessions = item.sessions.filter((s) => s.day.startsWith(month + '-'))
+    washes += item.washes.filter((d) => d.startsWith(month + '-')).length
+    if (!sessions.length) {
+      unused.push(item)
+      continue
+    }
+    const dates = new Set(sessions.map((s) => s.day))
+    for (const date of dates) days.add(date)
+    used.push({ item, count: dates.size })
+    if (!item.limit) continue
+    const hours = sessions.reduce((sum, s) => sum + s.hours * activity[s.level][1], 0)
+    const ratio = hours / item.limit
+    if (!highest || ratio > highest.ratio) highest = { item, ratio }
+  }
+  used.sort((a, b) => b.count - a.count)
+  return { days: days.size, used, unused, washes, highest }
+}

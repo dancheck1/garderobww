@@ -68,7 +68,7 @@ async function checkWeb() {
     await second.reload()
     await second.waitForSelector('.rail .card')
     assert.equal(await second.locator('.rail .card').count(), 2)
-    await second.click('[data-a="tab:5"]')
+    await second.click('[data-a="tab:4"]')
     await second.click('[data-a="ai-start"]')
     await second.waitForSelector('.proposal')
     assert.match(await second.locator('.proposalMeta').innerText(),/свойствам/)

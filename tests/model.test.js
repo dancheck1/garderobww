@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   upgrade,
+  monthlyWear,
   shelfName,
   recordWear,
   removeWear,
@@ -406,4 +407,26 @@ test('Словарь FashionCLIP покрывает стили и каждый �
     if (group === 'Бельё') continue
     for (const hex of palette) assert.ok(captions.includes(type+'/'+colorName(hex)))
   }
+})
+
+test('monthly wear counts days, filters dates and weighs activity against individual limits', () => {
+  const a = item('shirt'), b = item('pants'), c = item('tee')
+  a.limit = 10
+  b.limit = 4
+  recordWear(a, '2025-01-03', 1, 'normal')
+  recordWear(a, '2025-01-03', 1, 'normal')
+  recordWear(a, '2025-01-05', 1, 'normal')
+  recordWear(b, '2025-01-03', 1, 'sport')
+  recordWear(c, '2024-12-31', 12, 'sport')
+  a.washes.push('2025-01-08', '2025-02-01')
+  const report = monthlyWear([a, b, c], '2025-01')
+  assert.equal(report.days, 2)
+  assert.equal(report.washes, 1)
+  assert.deepEqual(report.used.map(r => r.count), [2, 1])
+  assert.deepEqual(report.unused, [c])
+  assert.equal(report.highest.item, b)
+  assert.equal(report.highest.ratio, 0.625)
+  b.limit = 0
+  assert.equal(monthlyWear([b], '2025-01').highest, null)
+  assert.equal(monthlyWear([a], '2025-02').days, 0)
 })

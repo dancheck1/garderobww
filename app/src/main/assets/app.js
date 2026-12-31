@@ -20,6 +20,7 @@ import {
   recordWear,
   removeWear,
   loadHours,
+  monthlyWear,
   currentSessions,
   shelfName,
   item,
@@ -44,7 +45,6 @@ const tabs = [
   ['layout-grid', 'Образы'],
   ['calendar-days', 'Календарь'],
   ['washing-machine', 'Стирка'],
-  ['chart-no-axes-column', 'Итоги'],
   ['sparkles', 'Идеи'],
 ]
 const statuses = { clean: 'В шкафу', basket: 'В корзине', washing: 'Стирается' }
@@ -89,7 +89,7 @@ function toast(msg) {
   toastTimer = setTimeout(() => $('#toast').classList.remove('show'), 2800)
 }
 function modal(title, body, kind = '') {
-  if (tab === 5) planner.interrupt()
+  if (tab === 4) planner.interrupt()
   mode = kind
   document.body.append($('#toast'))
   sheet.className = kind
@@ -138,7 +138,7 @@ async function commit(change, msg = 'Сохранено', after = () => {}) {
     await save(db)
   } catch (e) {
     db = before
-    if (tab === 5) {
+    if (tab === 4) {
       planner.stop()
       render()
     }
@@ -148,7 +148,7 @@ async function commit(change, msg = 'Сохранено', after = () => {}) {
     saveLock = false
     main.removeAttribute('aria-busy')
   }
-  if (tab === 5 && sheet.open && mode !== 'feedback') planner.stop()
+  if (tab === 4 && sheet.open && mode !== 'feedback') planner.stop()
   close()
   render()
   after()
@@ -314,7 +314,7 @@ async function refreshForecast(target = place, interactive = false) {
         const node = $('main .forecast')
         if (node) node.outerHTML = weatherCard()
       }
-      if (tab === 5 && !weatherError) planner.weatherChanged()
+      if (tab === 4 && !weatherError) planner.weatherChanged()
       if (interactive && sheet.open && ['place', 'weather'].includes(mode)) {
         if (weatherError && mode === 'place') $('#weatherError').textContent = weatherError
         else forecastSheet()
@@ -329,7 +329,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     refreshIfNeeded()
     // Keep an active inspiration file input alive when returning from the system gallery.
-    if (!sheet.open && tab !== 5) render()
+    if (!sheet.open && tab !== 4) render()
   }
 })
 const tryOn=(items) => openFitting(db.items,items,art)
@@ -405,10 +405,10 @@ function recommendations() {
     }).join('')
 }
 function render() {
-  main.innerHTML = [closet, looks, calendar, laundry, stats, recommendations][tab]()
+  main.innerHTML = [closet, looks, calendar, laundry, recommendations][tab]()
   const count = db.items.filter((i) => i.status !== 'clean' || due(i)).length
   redrawSky()
-  showStudio($('main .studio'), tab === 5 ? 'ideas' : 'hanger')
+  showStudio($('main .studio'), tab === 4 ? 'ideas' : 'hanger')
   $('nav').innerHTML = tabs
     .map(([ic, t], k) =>
       btn(
@@ -558,8 +558,9 @@ function formItem(i, isEdit, preset = false) {
  <div id="preview"></div>${photoInput()}
  <div id="guesses" aria-live="polite"></div>
  <input type="hidden" name="style" value="${chosen ? i.style : ''}">
- <label for="chooseType">Тип вещи</label>
+ <label for="chooseType">Категория и тип вещи</label>
  <button type="button" aria-haspopup="dialog" id="chooseType"></button>
+ ${input('Своё название', 'name', isEdit ? i.name : '', 'placeholder="Например, любимая в полоску"')}
  <div id="traits">
    <div class="traitsTitle"><b>Стили</b><button type="button" class="showTags" aria-expanded="false"></button></div>
    <div class="tagList"></div>
@@ -567,8 +568,9 @@ function formItem(i, isEdit, preset = false) {
  </div>
  <div class="colorTitle"><label>Цвет</label><span id="colorName"></span></div>
  <div id="sample"></div><div class="colors">${palette.map((c) => btn('color:' + c, '<i style="background:' + c + '"></i>', c === i.color ? 'pick' : '', c)).join('')}<input type="color" aria-label="Свой цвет" name="color" value="${i.color}"></div>
+ <details class="fold"><summary>Размер, полка и уход</summary>
  ${input('Своя полка · необязательно', 'customType', i.customType, 'placeholder="Например, офисные рубашки" maxlength="50"')}
- ${input('Название', 'name', isEdit ? i.name : '', 'placeholder="Например, белая в полоску"')}
+
  <div class="pair">${input('Размер', 'size', i.size, 'placeholder="M, 46, 32/34"')}${select('Сезон', 'season', opts(seasons), i.season)}</div>
  ${input('Состав', 'material', i.material, 'placeholder="95% хлопок, 5% эластан"')}
  <h3>Для подбора по погоде</h3>
@@ -578,11 +580,14 @@ function formItem(i, isEdit, preset = false) {
  <div class="pair">${input('До стирки, ч', 'limit', i.limit, 'type="number" step="0.25" min="0" max="8000" required')}${input('Цена, ₽', 'price', i.price || '', 'type="number" min="0" step="0.01"')}</div>
  <small>Часы при обычной активности. 0 — без напоминаний. Порог можно изменить.</small>
  ${input('Заметки', 'notes', i.notes, 'placeholder="Например, ручная стирка"')}
+ </details>
  <button class="primary full">Сохранить вещь</button></form>`,
     'editor',
   )
   preview()
   const form = $('#item')
+  form.addEventListener('invalid', () => { form.querySelector('details').open = true }, true)
+  if (chosen) form.elements.namedItem('name').placeholder = styles[i.style][0]
   inspector = attachInspector(form, draft, db.items, isEdit)
   if (i.cut && !i.tones) {
     imageContext(i.cut)
@@ -603,6 +608,7 @@ function formItem(i, isEdit, preset = false) {
     if (['limit', 'warmth'].includes(t.name)) customized.add(t.name)
     if (t.name === 'style' && t.value) {
       draft.style = t.value
+      form.elements.namedItem('name').placeholder = styles[t.value][0]
       if (!customized.has('limit')) form.elements.limit.value = styles[t.value][3]
       if (!customized.has('warmth')) form.elements.warmth.value = styles[t.value][4]
       preview()
@@ -1041,9 +1047,10 @@ function calendar() {
    .split(' ')
    .map((s) => '<small>' + s + '</small>')
    .join('')}${cells}</div><small>● Носил　◆ Запланировано</small></div>
+ ${action('stats', 'chart-no-axes-column', 'Итоги месяца', 'secondary full')}
  <h2>${fmt(day)}</h2>
  ${ls ? '<div class="row">' + btn('openLook:' + ls.id, collage(ls) + '<span>В планах<br>' + esc(ls.name) + '</span>', 'grow') + round('unplan', 'x', 'Убрать из плана') + '</div>' : ''}
- <div class="pair">${action('plan', 'calendar-plus', ls ? 'Сменить план' : 'План образа', 'secondary')}${day <= today() ? action('logDay', 'check', 'Что носил') : ''}</div>${worn
+ <div class="pair">${action('plan', 'calendar-plus', ls ? 'Сменить план' : 'План образа', 'secondary')}${day <= today() ? action('logDay', 'plus', 'Что носил') : ''}</div>${worn
    .map(
      (i) =>
        `<h3>${esc(i.name)}</h3>${i.sessions
@@ -1055,40 +1062,25 @@ function calendar() {
   )
 }
 function stats() {
-  const used = db.items.filter((i) => i.sessions.length).sort((a, b) => b.sessions.length - a.sessions.length)
-  const sum = db.items.reduce((s, i) => s + i.price, 0)
-  const total = db.items.length
-  const days = new Set(used.flatMap((i) => i.worn))
-  const month = today().slice(0, 7)
-  return (
-    header('Мои итоги', round('settings', 'settings', 'Настройки и копия')) +
-    `<div class="summary"><small>Стоимость гардероба</small><h1>${money(sum)}</h1>
- <div class="numbers"><div><strong>${total}</strong>Вещей</div><div><strong>${db.looks.length}</strong>Образов</div><div><strong>${total ? Math.round((used.length / total) * 100) : 0}%</strong>Носил</div></div></div>
- <h3>Дневник носки</h3>
- <div class="numbers"><div><strong>${days.size}</strong>Дней всего</div><div><strong>${[...days].filter((d) => d.startsWith(month)).length}</strong>В этом месяце</div><div><strong>${db.items.reduce((s, i) => s + i.washes.length, 0)}</strong>Стирок вещей</div></div>
- <h3>Чаще всего ношу</h3>${
-   used
-     .slice(0, 5)
-     .map((i) =>
-       btn(
-         'detail:' + i.id,
-         '<div class="thumb">' +
-           art(i) +
-           '</div><span>' +
-           esc(i.name) +
-           '<small>' +
-           (i.price ? money(i.price / i.sessions.length) + ' за носку' : '') +
-           '</small></span><b>× ' +
-           i.sessions.length +
-           '</b>',
-         'row grow',
-       ),
-     )
-     .join('') || '<p>Добавьте отметку в календаре</p>'
- }
- <h3>Ещё не носил · ${total - used.length}</h3>${stack(db.items.filter((i) => !i.worn.length))}
- ${action('settings', 'settings', 'Настройки и резервная копия', 'secondary full')}`
-  )
+  const month = asDate(day).toLocaleDateString('ru', { month: 'long', year: 'numeric' })
+  const { days, used, unused, washes, highest } = monthlyWear(db.items, day.slice(0, 7))
+  const row = (item, value) => btn('detail:' + item.id,
+    '<div class="thumb">' + art(item) + '</div><span>' + esc(item.name) +
+    '</span><b>' + value + '</b>', 'row grow')
+  modal('Итоги · ' + month, `
+    <div class="numbers"><div><strong>${days}</strong>Дней носки</div>
+    <div><strong>${used.length}</strong>Вещей</div><div><strong>${washes}</strong>Стирок</div></div>
+    ${days ? `<h3>Чаще всего носил</h3>
+      ${used.map(({ item, count }) => row(item, count + ' дн.')).join('')}
+      <h3>Самая загрязнённая вещь</h3>
+      ${highest ? row(highest.item, Math.round(highest.ratio * 100) + '%') +
+        '<small>Суммарная нагрузка за месяц с учётом активности в процентах от порога стирки. Учитываются и уже выстиранные вещи.</small>'
+        : '<p>Для этих вещей не задан порог стирки.</p>'}`
+      : '<p>За этот месяц нет отметок. Выберите день в календаре и отметьте, что носили.</p>'}
+    <details class="fold"><summary>Не носил в этом месяце · ${unused.length}</summary>
+      ${unused.length ? cards(unused) : (db.items.length ? '<p>Вы носили весь гардероб.</p>' : '<p>Шкаф пока пуст.</p>')}</details>
+    <small>Весь гардероб · ${amount(db.items.length)} · ${money(db.items.reduce((s, i) => s + i.price, 0))}</small>
+    ${action('settings', 'settings', 'Настройки и резервная копия', 'secondary full')}`, 'report')
 }
 function settings() {
   modal(
@@ -1129,8 +1121,42 @@ function toggle(arr, k) {
   if (arr.includes(k)) arr.splice(arr.indexOf(k), 1)
   else arr.push(k)
 }
+// Leave horizontal lists, interactive previews and nested dialogs to their own gestures.
+let swipe
+document.addEventListener('touchstart', (e) => {
+  swipe = null
+  if (!db || saveLock || e.touches.length !== 1 ||
+      e.target.closest('input, select, textarea, .moodSwipe, [contenteditable], [role="slider"]')) return
+  const editor = sheet.open && mode === 'editor' && !editing && e.target.closest('dialog') === sheet
+  if (sheet.open ? !editor || (sheet.scrollTop > 0 && !e.target.closest('header'))
+    : !e.target.closest('#shell') || document.querySelector('dialog[open]')) return
+  for (let node = e.target; node && node !== document.body; node = node.parentElement) {
+    const css = getComputedStyle(node)
+    if (css.touchAction === 'none' ||
+        (node.scrollWidth > node.clientWidth + 2 && /auto|scroll/.test(css.overflowX))) return
+  }
+  const point = e.touches[0]
+  swipe = { x: point.clientX, y: point.clientY, editor, start: e.timeStamp, page: tab }
+}, { passive: true })
+document.addEventListener('touchcancel', () => { swipe = null })
+document.addEventListener('touchend', (e) => {
+  const start = swipe
+  swipe = null
+  if (!start || saveLock || e.touches.length || e.timeStamp - start.start > 850 ||
+      !e.target.isConnected || tab !== start.page) return
+  const dx = e.changedTouches[0].clientX - start.x
+  const dy = e.changedTouches[0].clientY - start.y
+  if (start.editor) {
+    if (mode === 'editor' && dy > 85 && dy > Math.abs(dx) * 1.6) close()
+    return
+  }
+  if (sheet.open || Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.6) return
+  const next = tab - Math.sign(dx)
+  if (next >= 0 && next < tabs.length) navigate(next)
+}, { passive: true })
+
 function navigate(n) {
-  if (tab === 5 && n !== 5) planner.stop()
+  if (tab === 4 && n !== 4) planner.stop()
   close()
   tab = n
   render()
@@ -1397,6 +1423,8 @@ function handle(a, k, v) {
       return commit(() => (db.plans[day] = k), 'Запланировано')
     case 'unplan':
       return commit(() => delete db.plans[day], 'План снят')
+    case 'stats':
+      return stats()
     case 'logDay':
       return log(day)
     case 'settings':

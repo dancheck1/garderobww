@@ -2211,3 +2211,24 @@ header .fitLink { margin: 0; min-height: 40px; font-size: 13px; padding: 8px 11p
   .fitItem > span { height:82px; padding:2px; }
   .fitDock { padding: 9px 10px 0; }
 }
+
+.editor header::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 36px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--line);
+  transform: translateX(-50%);
+}
+.fold { margin: 16px 0; border-block: 1px solid var(--line); padding-bottom: 4px; }
+.fold summary { cursor: pointer; padding: 14px 0 10px; font-size: 15px; font-weight: 700; }
+.report .row { width: 100%; text-align: left; }
+.report .row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.report .row b { white-space: nowrap; }
+.report .numbers { margin-block: 12px 20px; }
+.report .secondary { margin-top: 16px; }
+
+main [data-a="stats"] { margin-bottom: 18px; }
