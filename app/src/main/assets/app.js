@@ -425,7 +425,7 @@ function render() {
 function search(tag = '') {
   modal(
     'Мои вещи',
-    `<input id="query" type="search" placeholder="Название, тип, стиль, цвет или состав" value="${esc(filter.text)}">
+    `<input id="query" type="search" aria-label="Название, тип, стиль, цвет или состав" placeholder="Поиск по вещам" value="${esc(filter.text)}">
  <div class="pair">${select('Показать', 'status', opts(['Все', 'В шкафу', 'Ещё не носил', 'Носил сегодня', 'Избранное', 'Пора стирать']), filter.status)}${select('Сезон', 'season', opts(seasons), filter.season)}</div>
  <div class="pair">${select('Стиль', 'styleFilter', { '': 'Все', ...aesthetics }, tag)}${select('Цвет', 'toneFilter', { '': 'Все', ...opts([...new Set(db.items.map((i) => colorName(i.color)))].sort()) }, '')}</div>
  <div id="results"></div>`,

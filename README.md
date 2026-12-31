@@ -1,4 +1,4 @@
-# Шкаф 3.2
+# Шкаф 3.2.1
 
 Скачайте [последний выпуск](https://github.com/dancheck1/garderobww/releases/latest) или запустите веб-версию командой `docker run --rm -p 8080:80 ghcr.io/dancheck1/garderobww:latest` и откройте http://localhost:8080.
 
@@ -111,6 +111,8 @@ adb install -r build/Garderob.apk
 npm ci
 npm test
 node tests/ui.cjs
+node tests/mobile.cjs
+node tests/layout.cjs
 node tests/studio.cjs
 node tests/upgrade.cjs
 node tests/weather.cjs

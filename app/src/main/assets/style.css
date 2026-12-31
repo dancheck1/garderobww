@@ -2232,3 +2232,48 @@ header .fitLink { margin: 0; min-height: 40px; font-size: 13px; padding: 8px 11p
 .report .secondary { margin-top: 16px; }
 
 main [data-a="stats"] { margin-bottom: 18px; }
+
+/* Keep controls readable on narrow screens and in short landscape windows. */
+.pair > *, .grow, .grow span, .card, .numbers > *, dialog header h2 { min-width: 0; }
+input, select, textarea { min-width: 0; max-width: 100%; }
+.report header h2 { font-size: clamp(18px, 5vw, 22px); text-wrap: balance; }
+.report .row span, .card span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wearLog .sticky { position: static; }
+dialog section .chips.presets { flex-wrap: wrap; gap: 6px; }
+.shelf .rail { margin-right: 0; padding-right: 0; }
+@media (max-width: 899px) {
+  .forecast .scene { right: 0; }
+  nav { padding-inline: max(5px, env(safe-area-inset-left), env(safe-area-inset-right)); }
+  nav button { font-size: clamp(10px, 2.85vw, 12px); }
+  main { padding-inline: max(18px, env(safe-area-inset-left), env(safe-area-inset-right)); }
+  html { scroll-padding-bottom: calc(86px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 480px) {
+  .pair:has(> label select):not(.seasonLine) { grid-template-columns: minmax(0, 1fr); }
+  .stylist .pair select { font-size: 16px; }
+  .report .numbers { font-size: 12px; }
+}
+@media (max-width: 359px) {
+  main { padding-inline: max(15px, env(safe-area-inset-left), env(safe-area-inset-right)); }
+  #wearForm > .pair { grid-template-columns: minmax(0, 1fr); }
+  .level { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .level span { font-size: 13px; }
+}
+@media (max-height: 480px) {
+  dialog header { padding-block: 9px 6px; }
+  dialog header h2 { font-size: 18px; -webkit-line-clamp: 2; }
+  dialog .sticky { position: static; }
+  dialog { max-height: 100dvh; }
+}
+
+@media (max-width: 410px) {
+  dialog section .chips.presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .chips.presets button { padding: 9px 5px; }
+}
