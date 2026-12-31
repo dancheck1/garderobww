@@ -77,7 +77,7 @@ jobs:
           bash build.sh
           python3 tests/check-apk.py
       - name: Check Pages and branch head
-        if: steps.version.outputs.number
+        if: steps.version.outputs.number && github.ref == 'refs/heads/main'
         id: site
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,6 +103,14 @@ jobs:
           [[ "$head" == "$GITHUB_SHA" ]] || exit 0
           tag="v$VERSION"
           existing=$(gh release view "$tag" --json targetCommitish --jq .targetCommitish 2>/dev/null || true)
+          # A merge to main can publish the site from an already released build.
+          if [[ "$existing" =~ ^[0-9a-f]{40}$ && "$existing" != "$GITHUB_SHA" ]]; then
+            git fetch --no-tags --depth=1 origin "$existing"
+            if git diff --quiet "$existing" "$GITHUB_SHA" -- app web tools build.sh build_web.py preview.py settings.gradle .gitattributes; then
+              echo "Keeping release $tag because the app and build inputs are unchanged." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
           if [[ -n "$existing" && "$existing" != "$GITHUB_SHA" ]]; then
             tag="v$VERSION-build.$GITHUB_RUN_NUMBER"
           fi
