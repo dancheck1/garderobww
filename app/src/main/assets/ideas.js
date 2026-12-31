@@ -6,7 +6,7 @@ import { tasteQuiz } from './taste.js'
 import { analyzeLooks } from './vision.js'
 import { addReaction, candidates, explanation, occasions, rankLooks, signature } from './recommend.js'
 
-export function createIdeas({ state, forecastNow, render, modal, close, commit, toast, art, log, seasons }) {
+export function createIdeas({ state, forecastNow, render, modal, close, commit, toast, art, log, seasons, tryOn }) {
   const defaults = () => ({tag:'', occasion:'any', season:'Любой', pinned:[], excluded:[], useWeather:true})
   let query = defaults(), reference = '', results = [], needsCoat = false
   let status = '', run, currentWeather
@@ -43,6 +43,7 @@ export function createIdeas({ state, forecastNow, render, modal, close, commit, 
         <h3>${names}</h3>
         ${reason ? '<p>'+esc(reason)+'</p>' : ''}
         <div class="proposalMeta">${entry.fit != null ? 'FashionCLIP + FitCheck' : 'Подбор по свойствам вещей'}</div>
+        ${action(code('fit'),'shirt','Примерить в 3D','fitLink')}
         <div class="lookTools">
           ${action(code('wear'),'circle-check','Надеть')}
           ${round(code('save'),'bookmark',saved ? 'Уже сохранено' : 'Сохранить образ',saved ? 'marked' : '')}
@@ -208,6 +209,7 @@ export function createIdeas({ state, forecastNow, render, modal, close, commit, 
           addReaction(db,'save',rows)
         },'Сохранено в «Образах»')
       }
+      case 'fit': return tryOn(rows)
       case 'wear': return log(rows.map((i) => i.id))
       case 'like':
         if (db.taste?.events.some((e) => e.action === 'like' && [...e.ids].sort().join('/') === signature(rows)))

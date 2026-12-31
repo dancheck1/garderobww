@@ -23,7 +23,7 @@ const server = http.createServer((req, res) => {
 
 async function checkWeb() {
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
-  const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/chromium' })
+  const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/chromium', args:['--enable-unsafe-swiftshader'] })
   try {
     const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' })
     const page = await context.newPage()
@@ -37,6 +37,10 @@ async function checkWeb() {
     await page.screenshot({path:'build/desktop.png'})
     await context.setOffline(true)
     await page.goto(url + 'index.html')
+    await page.click('[data-a=fitting]')
+    await page.waitForSelector('#fitting canvas')
+    await page.click('[data-fit=exit]')
+    await page.waitForSelector('#fitting',{state:'detached'})
     await page.click('[data-a=add]')
     await selectType(page, 'shirt')
     await page.click('#item button:not([type])')

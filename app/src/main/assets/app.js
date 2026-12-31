@@ -6,6 +6,7 @@ import { cities, forecast, locate, skyNames, outfitFor } from './weather.js'
 import { attachInspector } from './inspector.js'
 import { aesthetics, colorName, matchesStyle, styleTags } from './traits.js'
 import { showStudio } from './studio.js'
+import { fitSlot, openFitting } from './fitting.js'
 import { createIdeas } from './ideas.js'
 import { addReaction, signature } from './recommend.js'
 import { showSky } from './sky.js'
@@ -331,12 +332,14 @@ document.addEventListener('visibilitychange', () => {
     if (!sheet.open && tab !== 5) render()
   }
 })
+const tryOn=(items) => openFitting(db.items,items,art)
+const fitLink=(code='fitting',title='3D-примерка') => action(code,'shirt',title,'fitLink')
 function closet() {
   const top = header(
     'Мой шкаф',
     db.items.length
       ? round('search', 'search', 'Поиск и фильтры') + addBtn
-      : round('settings', 'settings-2', 'Настройки'),
+      : fitLink() + round('settings', 'settings-2', 'Настройки'),
     db.items.length ? amount(db.items.length) : '',
   )
   if (!db.items.length)
@@ -366,6 +369,7 @@ function closet() {
     top +
     weatherCard() +
     `<div class="pair home">${action('log', 'circle-check', 'Что носил')}${action('build', 'sparkles', 'Собрать образ', 'secondary')}</div>
+ ${fitLink()}
  <div class="scroll chips">${['Все', ...groups].map((s, k) => btn('cat:' + k, esc(s), k === cat ? 'on' : '')).join('')}</div>
  ${active ? cards(itemsFor(active)) : shelf}
  <div class="quick">${action('search', 'grid-2x2', 'Все вещи', 'demo')}${action('boards', 'images', 'Мои доски', 'demo')}</div>`
@@ -373,7 +377,7 @@ function closet() {
 }
 
 const planner = createIdeas({
-  state: () => db, forecastNow:freshSky, render, modal, close, commit, toast, art, seasons,
+  state: () => db, forecastNow:freshSky, render, modal, close, commit, toast, art, seasons, tryOn,
   log: (ids) => log(today(), ids, undefined, true),
 })
 function recommendations() {
@@ -493,6 +497,7 @@ function detail(i) {
  <div class="traitsSummary"><span><i style="background:${i.color}"></i>${colorName(i.color)}</span>
  ${styleTags(i).map((tag) => btn('styleSearch:' + tag, aesthetics[tag])).join('')}</div>
  <p>${esc(i.material)} ${esc(i.notes)}</p>
+ ${fitSlot(i) ? fitLink('fitting:'+i.id,'Примерить в 3D') : ''}
  ${care(i)}
  <div class="pair">${action('wear:' + i.id, 'plus', 'Носил')}${action('status:' + i.id, 'washing-machine', 'Стирка', 'secondary')}</div>
  <div class="numbers"><div><strong>${i.sessions.length}</strong>Всего носок</div><div><strong>${hours(i.sessions.reduce((a, s) => a + s.hours, 0))}</strong>Всего часов</div><div><strong>${i.price && i.sessions.length ? money(i.price / i.sessions.length) : '—'}</strong>За носку</div></div>
@@ -837,6 +842,7 @@ function looks() {
   if (!view)
     return (
       html +
+      fitLink() +
       '<div class="pair">' + select('Сезон', 'seasonPick', opts(seasons), 'Любой') +
       select('Стиль', 'stylePick', { '': 'Любой', ...aesthetics }, '') + '</div>' +
       action('random', 'shuffle', 'Подобрать из чистых вещей', 'secondary full') +
@@ -888,7 +894,7 @@ function build(l = look('', []), tag = '') {
   modal(
     findLook(l.id) ? 'Изменить образ' : 'Собрать образ',
     `<form id="build" data-style="${esc(tag)}">${input('', 'name', l.name, 'placeholder="Название образа" aria-label="Название образа"')}
- <div id="work"></div><div class="scroll strip" id="rack"></div><button class="primary full">Сохранить образ</button></form>`,
+ <div id="work"></div><div class="scroll strip" id="rack"></div>${fitLink('fitDraft','Примерить в 3D')}<button class="primary full">Сохранить образ</button></form>`,
     'builder',
   )
   paint()
@@ -936,6 +942,7 @@ function showLook(l) {
   modal(
     l.name,
     `${collage(l)}${dirty ? '<p>Часть вещей в стирке или пора стирать</p>' : ''}
+ ${fitLink('fitLook:'+l.id,'Примерить в 3D')}
  <div class="pair">${action('wearLook:' + l.id, 'check', 'Носил сегодня')}${action('schedule:' + l.id, 'calendar-plus', 'В календарь', 'secondary')}</div>
  ${cards(l.parts.map((p) => find(p.id)))}
  <div class="pair">${action('build:' + l.id, 'pencil', 'Изменить', 'secondary')}${action('delLook:' + l.id, 'trash-2', 'Удалить', 'plain red')}</div>`,
@@ -1092,7 +1099,7 @@ function settings() {
  <h3>Личные данные</h3><p>Фото обрабатываются на этом устройстве. Для прогноза отправляются только город или округлённые координаты в Open-Meteo. Место хранится отдельно от копии.</p>
  ${action('location', 'cloud-sun', 'Настройки погоды', 'secondary full')}
  <p id="offlineStatus" hidden></p>
- <p>Шкаф · 3.0 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>
+ <p>Шкаф · 3.1 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>
  <p>FashionCLIP · Patrick John Chia, MIT. FitCheck OutfitTransformer · Erenalp Tunay, CC BY-NC 4.0. Для некоммерческого использования.</p>`,
   )
   const status = $('#offlineStatus')
@@ -1134,6 +1141,12 @@ function handle(a, k, v) {
   const i = find(k),
     l = findLook(k)
   switch (a) {
+    case 'fitting':
+      return tryOn(i ? [i] : [])
+    case 'fitDraft':
+      return tryOn(draft.parts.map((p) => find(p.id)))
+    case 'fitLook':
+      return tryOn(l.parts.map((p) => find(p.id)))
     case 'close':
       return close()
     case 'tab':
@@ -1521,6 +1534,10 @@ document.addEventListener('submit', (e) => {
   )
 })
 window.goBack = () => {
+  if ($('#fitting')?.open) {
+    $('#fitting').close()
+    return true
+  }
   if ($('#types')?.open) {
     $('#types').close()
     return true

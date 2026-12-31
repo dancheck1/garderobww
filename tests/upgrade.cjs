@@ -19,6 +19,10 @@ const path = require('node:path')
     await p.waitForTimeout(500)
     assert.equal(await p.locator('.scene canvas').count(), 0)
     assert.equal(await p.locator('.scene svg').count(), 1)
+    await p.click('[data-a=fitting]')
+    await p.waitForSelector('.noMirror p')
+    await p.click('[data-fit=exit]')
+    await p.waitForSelector('#fitting',{state:'detached'})
     await p.evaluate(async () => {
       const { save } = await import('./storage.js')
       const i = {

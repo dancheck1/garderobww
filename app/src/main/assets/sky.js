@@ -1,5 +1,8 @@
 import { binary } from './resources.js'
 let lib
+export function loadThree() {
+  return lib ??= threeLib()
+}
 async function threeLib() {
   const data = await binary('three.js')
   const url = URL.createObjectURL(new Blob([data], { type: 'text/javascript' }))
@@ -184,7 +187,7 @@ export function makeStage(create, width, height) {
     current = null
     if (!element) return
     try {
-      const T = await (lib ??= threeLib())
+      const T = await loadThree()
       if (token !== generation || !element.isConnected) return
       if (!renderer) {
         const c = document.createElement('canvas')
@@ -216,6 +219,7 @@ export function makeStage(create, width, height) {
       function resume() {
         cancelAnimationFrame(frame)
         if (!element.isConnected || token !== generation || !visible || document.hidden) return
+        if (document.getElementById('fitting')?.open) return
         if (!element.closest('dialog') && document.querySelector('dialog[open]')) return
         last = performance.now()
         draw()
@@ -230,12 +234,14 @@ export function makeStage(create, width, height) {
       observer.observe(element)
       reduce.addEventListener('change', resume)
       document.addEventListener('visibilitychange', resume)
+      document.addEventListener('fitting-state', resume)
       resume()
       current = () => {
         cancelAnimationFrame(frame)
         observer.disconnect()
         dialogs.disconnect()
         document.removeEventListener('visibilitychange', resume)
+        document.removeEventListener('fitting-state', resume)
         reduce.removeEventListener('change', resume)
         scene.traverse((o) => {
           o.geometry?.dispose()
