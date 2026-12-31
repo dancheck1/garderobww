@@ -11,7 +11,20 @@ demoHome.innerHTML=`
   </label>
   <div id="importedLooks"></div>
   <p id="fileStatus" role="status"></p>`
-const openSample=()=>openFitting([],[],drawing)
+// This standalone build does not ship the matting network. Use only a photo
+// explicitly selected for this preview and keep the result in memory.
+async function localPanel(file){
+  if(!file.type.startsWith('image/')||file.size>32*1024*1024)throw Error('Фото до 32 МБ')
+  const im=await createImageBitmap(file)
+  try {
+    const canvas=document.createElement('canvas'),k=Math.min(1,1024/Math.max(im.width,im.height))
+    canvas.width=Math.max(1,Math.round(im.width*k))
+    canvas.height=Math.max(1,Math.round(im.height*k))
+    canvas.getContext('2d').drawImage(im,0,0,canvas.width,canvas.height)
+    return canvas.toDataURL('image/webp',.94)
+  }finally{im.close()}
+}
+const openSample=()=>openFitting([],[],drawing,localPanel)
 document.getElementById('sampleLooks').onclick=openSample
 document.getElementById('openWardrobe').onchange=async(e)=>{
   const file=e.target.files?.[0]

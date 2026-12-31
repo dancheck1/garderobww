@@ -19,6 +19,15 @@ export function mirrorView(surface, report) {
   let person,clothes,active,request=0,drag,pending
   const label=surface.querySelector('.fitDegree output')
   const host=surface.querySelector('.fitCanvas')
+  const adjust=Array(16).fill(0)
+  const placements=new Map()
+  function updatePlacement(){
+    places.forEach((slot,i)=>{
+      const row=clothes[slot]
+      const shift=placements.get(row?.id||slot)||[100,0,100,0]
+      shift.forEach((v,j)=>{adjust[4*i+j]=v/100})
+    })
+  }
   const quality=fittingQuality({cores:navigator.hardwareConcurrency,memory:navigator.deviceMemory,ratio:devicePixelRatio})
   const unavailable=()=>{
     if(closed)return
@@ -36,7 +45,7 @@ export function mirrorView(surface, report) {
       if(!dirty&&!sizeChanged && quality.frame(time))dirty=sizeChanged=true
       const level=quality.get()
       if(dirty) {
-        const g=makeFigure(person,clothes,!!active,level)
+        const g=makeFigure(person,clothes,active,level)
         const geometry=new O.Geometry(gl,{
           position:{size:3,data:g.position},normal:{size:3,data:g.normal},
           color:{size:4,data:g.color},weave:{size:4,data:g.weave},index:{data:g.index}
@@ -90,7 +99,10 @@ export function mirrorView(surface, report) {
     gl.canvas.removeEventListener('webglcontextlost',lost)
     gl.canvas.remove()
     model?.geometry.remove()
-    program?.remove()
+    if(program){
+      for(const location of program.uniformLocations.values())renderer.state.uniformLocations.delete(location)
+      program.remove()
+    }
     if(swatches)gl.deleteTexture(swatches.texture)
     if(artwork)gl.deleteTexture(artwork.texture)
     program=undefined;model=undefined
@@ -115,40 +127,109 @@ export function mirrorView(surface, report) {
         image:data.cloth,flipY:false,wrapS:gl.REPEAT,wrapT:gl.REPEAT,generateMipmaps:true,minFilter:gl.LINEAR_MIPMAP_LINEAR})
       artwork=new O.Texture(gl,{generateMipmaps:false,minFilter:gl.LINEAR})
       program=new O.Program(gl,{vertex:wardrobeVertex,fragment:wardrobeFragment,cullFace:null,
-        uniforms:{swatches:{value:swatches},artwork:{value:artwork},detail:{value:1}}})
+        uniforms:{swatches:{value:swatches},artwork:{value:artwork},photoFit:{value:adjust},detail:{value:1}}})
       if(!gl.getProgramParameter(program.program,gl.LINK_STATUS))throw Error('WebGL shader')
       resize.observe(host)
       if(pending)update(...pending)
     }catch(e){console.warn('Примерка',e);cleanup();unavailable()}
   }
-  // Cylindrical front panel, feathered into the selected colour. Never use an
-  // uncropped camera image, which can include a person or the surrounding room.
-  async function printPanel(row, ticket) {
-    const canvas=document.createElement('canvas')
-    canvas.width=512
-    canvas.height=256
-    const ctx=canvas.getContext('2d')
-    if (row.view==='cut' && row.cut) {
-      const image=new Image()
-      image.src=row.cut===true?await loadImage(row.id+'cut'):row.cut
-      await image.decode()
-      if (ticket!==request || closed) return
-      const w=image.width, h=image.height
-      const portion=Math.min(.69,h/w*.58)
-      ctx.drawImage(image,w*(1-portion)/2,h*.06,w*portion,h*.9,173,10,166,238)
-      ctx.globalCompositeOperation='destination-in'
-      for (const coordinates of [[173,0,339,0],[0,10,0,248]]) {
-        const mask=ctx.createLinearGradient(...coordinates)
-        for (const t of [0,.14,.86,1]) mask.addColorStop(t,t===0||t===1?'transparent':'black')
-        ctx.fillStyle=mask
-        ctx.fillRect(0,0,512,256)
-      }
-    } else {
-      ctx.fillStyle='#ffffff88'
-      for (let y=21;y<246;y+=27) ctx.fillRect(0,y,512,8)
+  // Each row has a front and an independent rear tile. The atlas is replaced
+  // atomically so a late decode cannot paste the previous garment into this look.
+  const places=['top','mid','outer','bottom']
+  function sources(items,print){
+    const panels={}
+    for(const slot of places){
+      const row=items[slot]
+      if(!print || !row || slot==='bottom' && items.top.style==='dress')continue
+      const cut=row.view==='cut'&&row.cut
+      if(cut||row.backCut||row.stripe)panels[slot]={id:row.id,cut,backCut:row.backCut,stripe:row.stripe}
     }
-    if (ticket!==request || closed) return
-    artwork.width=512;artwork.height=256
+    return panels
+  }
+  function unchanged(a,b){
+    return a&&places.every(k=>['id','cut','backCut','stripe'].every(field=>a[k]?.[field]===b[k]?.[field]))
+  }
+  async function printPanel(panels,ticket){
+    const canvas=document.createElement('canvas'),W=352,H=416
+    canvas.width=W*2
+    canvas.height=H*4
+    const ctx=canvas.getContext('2d')
+    const valid=()=>ticket===request&&!closed
+    const tile=document.createElement('canvas')
+    tile.width=W;tile.height=H
+    const brush=tile.getContext('2d',{willReadFrequently:true})
+    // Estimate the width of the body of the garment from median scanlines
+    // below the armpits. Ignore transparent padding and detached sleeve tips.
+    function cropPanel(im,slot){
+      brush.clearRect(0,0,W,H)
+      brush.drawImage(im,0,0,W,H)
+      const rgba=brush.getImageData(0,0,W,H).data
+      const opaque=(x,y)=>rgba[4*(y*W+x)+3]>85
+      let minX=W,maxX=0,minY=H,maxY=0
+      for(let y=0;y<H;y+=2)for(let x=0;x<W;x+=2)if(opaque(x,y)){
+        minX=Math.min(minX,x);maxX=Math.max(maxX,x)
+        minY=Math.min(minY,y);maxY=Math.max(maxY,y)
+      }
+      if(maxX-minX<8||maxY-minY<8)throw Error('Empty print')
+      const w=maxX-minX,h=maxY-minY,left=[],right=[]
+      if(slot!=='bottom'){
+        for(let i=0;i<15;i++){
+          const y=Math.round(minY+h*(.43+.026*i))
+          const x=Math.round((minX+maxX)/2)
+          let a=x,b=x
+          while(a>minX&&opaque(a-1,y))a--
+          while(b<maxX&&opaque(b+1,y))b++
+          if(b-a>w*.38){left.push(a);right.push(b)}
+        }
+        if(left.length>6){
+          const median=xs=>xs.sort((a,b)=>a-b)[Math.floor(xs.length/2)]
+          minX=median(left);maxX=median(right)
+        }
+      }
+      // Contain the print on the chest, with less distortion at the side seams.
+      const opaqueFrame=slot!=='bottom'&&minX<4&&maxX>=W-4&&minY<4&&maxY>=H-4
+      const xpad=(opaqueFrame?.205:.043)*(maxX-minX),ypad=(opaqueFrame?.069:.035)*h
+      return [(minX+xpad)/W*im.width,(minY+ypad)/H*im.height,
+        (maxX-minX-2*xpad)/W*im.width,(h-2*ypad)/H*im.height]
+    }
+    for(const [i,slot] of places.entries()){
+      const row=panels[slot]
+      if(!row)continue
+      for(const [side,key] of ['cut','backCut'].entries()){
+        if(!row[key]&&!(!side&&row.stripe))continue
+        try{
+          if(row[key]){
+            const im=new Image()
+            im.src=row[key]===true?await loadImage(row.id+key):row[key]
+            if(!valid())return
+            await im.decode()
+            if(!valid())return
+            const box=cropPanel(im,slot)
+            brush.clearRect(0,0,W,H)
+            brush.drawImage(im,...box,0,0,W,H)
+          }else{
+            brush.clearRect(0,0,W,H)
+            brush.fillStyle='#ffffff88'
+            for(let y=25;y<H;y+=43)brush.fillRect(0,y,W,13)
+          }
+          brush.save()
+          brush.globalCompositeOperation='destination-in'
+          for(const [dx,dy,pad] of [[W,0,.127],[0,H,.074]]){
+            const gradient=brush.createLinearGradient(0,0,dx,dy)
+            for(const t of [0,pad,1-pad,1])gradient.addColorStop(t,t===0||t===1?'transparent':'black')
+            brush.fillStyle=gradient
+            brush.fillRect(0,0,W,H)
+          }
+          brush.restore()
+          ctx.drawImage(tile,side*W,i*H)
+        }catch(e){
+          if(!valid())return
+          report(side?'Не удалось прочитать фото спинки.':'Не удалось прочитать принт спереди.')
+        }
+      }
+    }
+    if(!valid())return
+    artwork.width=canvas.width;artwork.height=canvas.height
     artwork.image=canvas
     artwork.needsUpdate=true
     queue()
@@ -160,15 +241,16 @@ export function mirrorView(surface, report) {
       sizeChanged=true
     }
     person=settings;clothes=items;dirty=true
+    updatePlacement()
     if(!program)return
-    const source=print?clothes.top:null
-    if(source!==active){
+    const source=sources(items,print)
+    if(!unchanged(active,source)){
       active=source
       const ticket=++request
       artwork.image=new Uint8Array(4)
       artwork.width=artwork.height=1
       artwork.needsUpdate=true
-      if(source)printPanel(source,ticket).catch(()=>{
+      if(Object.keys(source).length)printPanel(source,ticket).catch(()=>{
         if(ticket===request&&!closed)report('Не удалось прочитать принт. Показываем основной цвет.')
       })
     }
@@ -189,6 +271,14 @@ export function mirrorView(surface, report) {
   init()
   return {
     update,
+    placement(id){return placements.get(id)||[100,0,100,0]},
+    align(id,index,value){
+      const params=this.placement(id)
+      params[index]=value
+      placements.set(id,params)
+      updatePlacement()
+      queue()
+    },
     turn(degrees) { angle=degrees===0 ? 0 : angle+degrees; queue() },
     focus(level) { zoom=level; surface.dataset.zoom=level; queue() },
     dispose() {

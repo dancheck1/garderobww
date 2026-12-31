@@ -24,6 +24,7 @@ export function makeFigure(person,clothes,print=false,level=1) {
   const {loft,oval,strand}=mesh
   const {skin}=person
   const {top,bottom,shoes,mid,outer,head,scarf,bag}=clothes
+  const photoPanel=k=>print===true||print?.[k]?{top:1,mid:2,outer:3,bottom:4}[k]:0
   const dress=top.style==='dress',skirt=dress||bottom.style==='skirt'
   const upper=top.style,lower=bottom.style
   const shoulder=person.shoulders/100,hips=person.hips/100,depth=person.depth/100
@@ -106,7 +107,7 @@ export function makeFigure(person,clothes,print=false,level=1) {
       [87,(hip+.97)/2,12.31,s*9*hips,-.24],[93,hip/2,12.07,s*8*hips],[98,(waist+.42)/2,11.29,s*waist/2])
     mesh.material(fabricKind(bottom))
     const taper=lower==='pants' ? .56:1
-    loft(c,D(sections),{fabric:.15*taper,n:32,joinLeg:s,bend:(y,a,sn,co)=>{
+    loft(c,D(sections),{print:photoPanel('bottom'),fabric:.15*taper,n:32,joinLeg:s,bend:(y,a,sn,co)=>{
       const ripple=(h,w,rate,bias)=>Math.sin((y-h)*rate+sn*bias*s)*gaussFit((y-h)/w)
       const knee=ripple(46,6,1.08,-3.3)*(.37-.21*co)
       const foot=ripple(16,6,1.17,2.4)*.33
@@ -123,7 +124,7 @@ export function makeFigure(person,clothes,print=false,level=1) {
     mesh.material(fabricKind(dress?top:bottom))
     loft(c,D([[bottomY,hip+spread,16.9],[bottomY+1,hip+spread,17.1],[bottomY+1.4,hip+spread-.2,16.82,0,0,.91],
       [73,hip+2.55,14.4],[86,pelvis,13.12],[94,waist+1.39,11.9],[100,waist+.62,11.1,0,0,.7]]),
-      {n:60,fabric:.79,bend:(y,a,sn,co,t,v)=>[1.13*Math.cos(12*a+.046*y)*(1-v),.45*Math.sin(6*a)]})
+      {print:photoPanel(dress?'top':'bottom'),panelV:dress?v=>v*.515:null,n:60,fabric:.79,bend:(y,a,sn,co,t,v)=>[1.13*Math.cos(12*a+.046*y)*(1-v),.45*Math.sin(6*a)]})
   } else {
     const c=bottom.color
     mesh.material(fabricKind(bottom))
@@ -173,7 +174,7 @@ export function makeFigure(person,clothes,print=false,level=1) {
   }
   mesh.material(fabricKind(top))
   const shirt=top.color
-  loft(shirt,D(layerRows),{n:48,print,fabric:.37+fit*.11,bend:clothBend})
+  loft(shirt,D(layerRows),{n:48,print:photoPanel('top'),panelV:dress?v=>.46+v*.54:null,fabric:.37+fit*.11,bend:clothBend})
   const knit=['jumper','knit','cardigan'].includes(upper)
   const collar=['shirt','polo','blouse'].includes(upper)
   loft(tone(shirt,.83),D([[147.19,10.7,8.52,0,0,.76],[148.61,8.22,7.58],
@@ -194,7 +195,7 @@ export function makeFigure(person,clothes,print=false,level=1) {
     for(const s of [-1,1]) loft(tone(shirt,1.08),D([[139.71,.12,.19,s*6.49,12.87],
       [144,3.54,.99,s*5.61,10.83],[148,4.44,1.68,s*5.35,8.19],[150.17,2.38,1.54,s*5.07,6.25]]),{n:14})
   }
-  if(upper==='hoodie'&&!print&&!coats.length){
+  if(upper==='hoodie'&&!photoPanel('top')&&!coats.length){
     const shift=Math.max(0,volume*.35)
     loft(tone(shirt,.94),D([[hem+5,12.8,2.88,0,12.3+shift],[hem+6,13,3.04,0,12.31+shift],
       [hem+11,12.37,2.87,0,12.05+shift],[hem+18,7.52,2.34,0,11.65+shift]]),{n:25,round:.42})
@@ -233,7 +234,7 @@ export function makeFigure(person,clothes,print=false,level=1) {
       return [warp*.47+ribs,dy*.4,shade*(1+.21*ribs)]
     }
     mesh.material(fabricKind(layer))
-    loft(c,D(shell),{gap:pullover?0:gap,n:52,fabric:puff ? .12:.17,bend:crease})
+    loft(c,D(shell),{print:photoPanel(layer===mid?'mid':'outer'),gap:pullover?0:gap,n:52,fabric:puff ? .12:.17,bend:crease})
     if(kind==='jacket'||pullover) {
       const band=[shellY-.18,shellY+1,shellY+3.89].map((y,i)=>
         [y,reach+(i?.74:.38),hemD+(i?.85:.41),0,0,i?.92:.72])

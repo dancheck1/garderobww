@@ -197,7 +197,7 @@ export function validate(data, stored = false) {
         [i.price, i.limit].every((x) => Number.isFinite(x) && x >= 0),
     )
     assert(
-      image(i.photo) && image(i.cut) && image(i.matte ?? '') && ['photo', 'shape', 'cut'].includes(i.view),
+      image(i.photo) && image(i.cut) && image(i.matte ?? '') && image(i.backCut ?? '') && ['photo', 'shape', 'cut'].includes(i.view),
     )
     for (const ds of [i.worn, i.washes]) assert(list(ds) && ds.every(date))
     if (i.silhouette !== undefined)
