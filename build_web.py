@@ -24,7 +24,8 @@ for name, data in sorted(files.items()):
     digest.update(name.encode())
     digest.update(hashlib.sha256(data).digest())
 version = digest.hexdigest()[:16]
-offline = sorted(name for name in files if not name.endswith('.txt'))
+offline = {name: hashlib.sha256(files[name]).hexdigest()
+           for name in sorted(files) if not name.endswith('.txt')}
 config = f'const version = "{version}"\nconst files = {json.dumps(offline)}\n'
 files['sw.js'] = config.encode() + worker
 with ZipFile(root / 'build/Garderob-web.zip', 'w', compression=ZIP_DEFLATED) as archive:

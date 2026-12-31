@@ -5,8 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 concurrency:
   group: garderob-publish
@@ -15,7 +14,13 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+      pages: read
+    outputs:
+      deploy: ${{ steps.site.outputs.deploy }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -34,14 +39,26 @@ jobs:
           echo "number=$version" >> "$GITHUB_OUTPUT"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v6
+        if: steps.version.outputs.number
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Test and build web app
         if: steps.version.outputs.number
         run: |
+          npm ci
           npm test
           python3 preview.py
+          python3 preview.py --fitting
           python3 build_web.py
           test -s build/Garderob.html
           test -s build/web/index.html
+      - name: Test mobile layouts and service worker upgrades
+        if: steps.version.outputs.number
+        run: |
+          npx playwright install --with-deps chromium webkit
+          npm run test:release
       - name: Build and verify Android
         if: steps.version.outputs.number
         env:
@@ -59,6 +76,24 @@ jobs:
           fi
           bash build.sh
           python3 tests/check-apk.py
+      - name: Check Pages and branch head
+        if: steps.version.outputs.number
+        id: site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" == "$GITHUB_SHA" ]] || exit 0
+          mode=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null || true)
+          if [[ "$mode" == workflow ]]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::To deploy the web app, enable GitHub Actions under Settings > Pages, then re-run this workflow."
+            echo "Pages is not configured for Actions or is inaccessible. [Configure Pages]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/settings/pages), then re-run all jobs." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.site.outputs.deploy == 'true'
+        with:
+          path: build/web
       - name: Publish web container and release
         if: steps.version.outputs.number
         env:
@@ -67,7 +102,8 @@ jobs:
           head=$(git ls-remote origin "$GITHUB_REF" | cut -f1)
           [[ "$head" == "$GITHUB_SHA" ]] || exit 0
           tag="v$VERSION"
-          if gh release view "$tag" >/dev/null 2>&1; then
+          existing=$(gh release view "$tag" --json targetCommitish --jq .targetCommitish 2>/dev/null || true)
+          if [[ -n "$existing" && "$existing" != "$GITHUB_SHA" ]]; then
             tag="v$VERSION-build.$GITHUB_RUN_NUMBER"
           fi
           cd build
@@ -77,8 +113,10 @@ jobs:
           fi
           printf '\nВеб-версия в Docker: `docker run --rm -p 8080:80 %s:%s`\n' "$IMAGE" "$VERSION" >> notes.md
           sha256sum "$APK" Garderob.html Garderob-web.zip > SHA256SUMS
-          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Шкаф $VERSION" \
-            --notes-file notes.md "$APK" Garderob.html Garderob-web.zip SHA256SUMS
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Шкаф $VERSION" \
+              --notes-file notes.md "$APK" Garderob.html Garderob-web.zip SHA256SUMS
+          fi
           cd ..
           docker build --provenance=false --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
@@ -97,3 +135,27 @@ jobs:
           else
             echo "Anonymous pull not confirmed"
           fi
+
+  pages:
+    needs: publish
+    if: needs.publish.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check for newer pushes
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+          if [[ "$current" == "$GITHUB_SHA" ]]; then echo "current=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Deploy tested PWA
+        if: steps.head.outputs.current == 'true'
+        id: deployment
+        uses: actions/deploy-pages@v5
