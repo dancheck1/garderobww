@@ -78,6 +78,27 @@ test('Посадка вещи имеет приоритет, слой пальт
   assert.equal(fabricKind({style:'jacket',material:'Кожа'}),4)
 })
 
+test('Развёртки четырёх слоёв разделены, у платья одна непрерывная область',()=>{
+  const person=fitProfile(fitSettings({headModel:1}))
+  function verify(items,ids){
+    const g=makeFigure(person,items,{top:true,mid:true,outer:true,bottom:true})
+    const panels=new Map()
+    for(let i=0;i<g.color.length;i+=4){
+      const code=g.color[i+3],panel=code>>3
+      if(!panel)continue
+      assert.ok(code%8>=1&&code%8<=4)
+      const v=g.weave[i+3]
+      assert.ok(v>=0&&v<=1)
+      if(!panels.has(panel))panels.set(panel,new Set())
+      panels.get(panel).add(Math.round(v*10))
+    }
+    assert.deepEqual([...panels.keys()].sort(),ids)
+    for(const samples of panels.values())assert.ok(samples.has(0)&&samples.has(10))
+  }
+  verify({...fitBasics,mid:item('cardigan'),outer:item('coat')},[1,2,3,4])
+  verify({...fitBasics,top:item('dress')},[1])
+})
+
 test('Автографика снижает нагрузку при медленном вращении, учитывает паузы и ручной выбор',()=>{
   const low=fittingQuality({cores:2,memory:2,ratio:3})
   const q=fittingQuality({cores:8,memory:8,ratio:3})

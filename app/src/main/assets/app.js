@@ -559,6 +559,16 @@ function formItem(i, isEdit, preset = false) {
     `<form id="item">
  <div id="preview"></div>${photoInput()}
  <div id="guesses" aria-live="polite"></div>
+ <button type="button" class="textlink" data-a="toggleBack" aria-controls="backShot" aria-expanded="false">Фото со спины для 3D <small id="backState"></small></button>
+ <div id="backShot" hidden>
+  <p>Необязательно. Разложите вещь спинкой вверх на контрастном фоне. Снимите целиком, воротом вверх. Лучше использовать такой же ракурс, как спереди.</p>
+  <div id="backPreview" aria-live="polite"></div>
+  <div class="pair">
+   <label class="secondary">${icon('camera',18)} Камера<input hidden type="file" accept="image/*" capture="environment" id="backCamera"></label>
+   <label class="secondary">${icon('image',18)} Галерея<input hidden type="file" accept="image/*" id="backGallery"></label>
+  </div>
+  <small>Для верха, платьев, брюк, юбок и верхней одежды. Без второго снимка сзади остаётся цвет вещи.</small>
+ </div>
  <input type="hidden" name="style" value="${chosen ? i.style : ''}">
  <label for="chooseType">Категория и тип вещи</label>
  <button type="button" aria-haspopup="dialog" id="chooseType"></button>
@@ -622,7 +632,35 @@ function formItem(i, isEdit, preset = false) {
     }
   }
 }
+function backPreview(){
+  const target=$('#backPreview')
+  if(!target||target.closest('form').dataset.backBusy)return
+  $('#backState').textContent=draft.backCut?' · добавлено':' · по желанию'
+  target.innerHTML=draft.backCut ? '<img alt="Вид со спины">'+btn('removeBack','Убрать фото спинки','textlink') : ''
+  if(draft.backCut)target.querySelector('img').src=draft.backCut
+}
+async function processBack(file){
+  const form=$('#item'),target=$('#backPreview')
+  if(!form || form.dataset.backBusy)return
+  form.dataset.backBusy='1'
+  form.querySelector('button:not([type])').disabled=true
+  target.textContent='Выделяем спинку на устройстве…'
+  try{
+    const {cut}=await readPhoto(file)
+    if(!form.isConnected)return
+    if(!cut)return toast('Не удалось выделить спинку. Попробуйте снять вещь на однотонном фоне.')
+    draft.backCut=cut
+  }finally{
+    delete form.dataset.backBusy
+    if(form.isConnected){
+      form.querySelector('button:not([type])').disabled=!!form.dataset.frontBusy
+      backPreview()
+      preview()
+    }
+  }
+}
 function preview() {
+  backPreview()
   if ($('#item button:not([type])').disabled) return
   $('#preview').innerHTML = draft.photo
     ? `<div class="hero compact">${art(draft)}</div>
@@ -649,6 +687,7 @@ async function recognize(src, form, job) {
 async function processPhoto(file) {
   const job = ++photoJob,
     form = $('#item')
+  form.dataset.frontBusy='1'
   form.querySelector('button:not([type])').disabled = true
   $('#preview').innerHTML =
     '<div class="cameraHint processing">' + icon('sparkles', 24) + ' Убираем фон на устройстве…</div>'
@@ -662,7 +701,8 @@ async function processPhoto(file) {
     if (!data.cut) toast('Не удалось выделить вещь. Можно убрать фон кистью.')
   } finally {
     if (form.isConnected && job === photoJob) {
-      form.querySelector('button:not([type])').disabled = false
+      delete form.dataset.frontBusy
+      form.querySelector('button:not([type])').disabled = !!form.dataset.backBusy
       preview()
     }
   }
@@ -1098,8 +1138,8 @@ function settings() {
    <p id="offlineStatus" role="status"></p>
    <button id="checkUpdate" type="button" class="secondary full">${icon('refresh-cw',18)}Проверить обновления</button>
  </div>
- <p>Шкаф · 3.6 · Manrope, Lucide, OGL, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>
- <p>3D-примерка · OGL, сетка лица MediaPipe (Apache 2.0), материалы Poly Haven (CC0).</p>
+ <p>Шкаф · 3.7 · Manrope, Lucide, OGL, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>
+ <p>3D-примерка · OGL, сетки лица MakeHuman (CC0) и MediaPipe (Apache 2.0), материалы Poly Haven (CC0).</p>
  <p>База сочетаний — Fashionpedia Consortium, разметка 2020, CC BY 4.0. Отбор и группировка по типу и крою. Фотографии теста — Burst by Shopify.</p>
  <p>FashionCLIP · Patrick John Chia, MIT. FitCheck OutfitTransformer · Erenalp Tunay, CC BY-NC 4.0. Для некоммерческого использования.</p>`,
   )
@@ -1273,6 +1313,19 @@ function handle(a, k, v) {
       field.dispatchEvent(new Event('input', { bubbles: true }))
       return
     }
+    case 'toggleBack':
+      if(mode==='editor'){
+        const box=$('#backShot')
+        box.hidden=!box.hidden
+        $('[data-a=toggleBack]').setAttribute('aria-expanded',String(!box.hidden))
+      }
+      return
+    case 'removeBack':
+      if(mode==='editor'){
+        delete draft.backCut
+        backPreview()
+      }
+      return
     case 'noPhoto':
       if (mode === 'editor') {
         photoJob++
@@ -1491,6 +1544,7 @@ document.addEventListener('change', async (e) => {
         'Восстановить',
       )
     }
+    if (mode === 'editor' && ['backCamera','backGallery'].includes(target.id))return await processBack(file)
     if (mode === 'editor') return await processPhoto(file)
     const submit = target.form.querySelector('button:not([type])')
     submit.disabled = true
@@ -1527,7 +1581,7 @@ document.addEventListener('submit', (e) => {
     }, 'Записано в календарь')
   }
   if (key === 'item') {
-    if (form.querySelector('button:not([type])').disabled) return
+    if (form.querySelector('button:not([type])').disabled || form.dataset.backBusy) return
     if (!f.style) return $('#chooseType').click()
     const row = {
       ...draft,

@@ -22,6 +22,18 @@ import {
 import { styles, palette, drawing } from '../app/src/main/assets/art.js'
 
 import { outfitFor, parseForecast, locationPoint, skyKind } from '../app/src/main/assets/weather.js'
+test('Необязательный вид со спины проверяется так же, как основное фото',()=>{
+  const db=blank(),row=item('tee')
+  db.items.push(row)
+  validate(db)
+  row.backCut='data:image/png;base64,Ynll'
+  validate(db)
+  row.backCut=true
+  validate(db,true)
+  assert.throws(()=>validate(db))
+  row.backCut='https://invalid.example/photo.png'
+  assert.throws(()=>validate(db))
+})
 function sample() {
   const db = blank()
   db.items = ['shirt', 'jumper', 'jeans', 'boot', 'tee', 'shorts', 'shoe', 'down', 'windbreaker'].map((k) =>

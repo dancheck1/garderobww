@@ -10,7 +10,8 @@ uniform mat4 modelViewMatrix, projectionMatrix;
 uniform mat3 normalMatrix;
 out vec3 N, P, dye;
 out vec4 fabric;
-flat out int kind;
+flat out int kind, panelId;
+out float garmentZ;
 void main(){
   vec4 p=modelViewMatrix*vec4(position,1.);
   gl_Position=projectionMatrix*p;
@@ -18,7 +19,9 @@ void main(){
   P=p.xyz;
   dye=color.rgb;
   fabric=weave;
-  kind=int(color.w+.5);
+  kind=int(color.w+.5)%8;
+  panelId=int(color.w+.5)/8;
+  garmentZ=position.z;
 }`
 
 export const wardrobeFragment = `#version 300 es
@@ -26,10 +29,12 @@ precision highp float;
 precision highp sampler2DArray;
 uniform sampler2DArray swatches;
 uniform sampler2D artwork;
+uniform vec4 photoFit[4];
 uniform float detail;
 in vec3 N, P, dye;
 in vec4 fabric;
-flat in int kind;
+flat in int kind, panelId;
+in float garmentZ;
 out vec4 pixel;
 
 float gloss(vec3 n,vec3 l,float r){
@@ -71,9 +76,19 @@ void main(){
     }
     spec=kind==4?1.:.34;
     sheen=kind==3?.115:kind==4?.016:.056;
-    if(fabric.z>0.){
-      vec4 panel=texture(artwork,fabric.zw);
-      albedo=mix(albedo,panel.rgb*panel.rgb,panel.a);
+    if(panelId>0){
+      // A back photo is taken facing the back, so its horizontal axis is
+      // reversed in garment coordinates. Keep the two sides isolated at seams.
+      float rear=step(garmentZ,0.);
+      float u=.5+.5*mix(fabric.z,-fabric.z,rear);
+      vec4 f=photoFit[panelId-1];
+      vec2 fit=mix(f.xy,f.zw,rear);
+      vec2 xy=(vec2(u,fabric.w-fit.y)-.5)/max(.5,fit.x)+.5;
+      vec2 stp=clamp(xy,.002,.998);
+      vec2 uv=vec2((stp.x+rear)*.5,(4.-float(panelId)+stp.y)*.25);
+      vec4 panel=texture(artwork,uv);
+      float seam=smoothstep(.35,3.8,abs(garmentZ));
+      albedo=mix(albedo,panel.rgb*panel.rgb,panel.a*seam*.94);
     }
   }
   if(kind==6){

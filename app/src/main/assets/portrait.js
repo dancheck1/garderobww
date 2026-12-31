@@ -1,3 +1,4 @@
+import { headXYZ, headFaces } from './head-data.js'
 import { facePoints, faceTriangles } from './face-data.js'
 import { tintFabric } from './figure-mesh.js'
 
@@ -7,78 +8,116 @@ export function makePortrait(mesh, person, hat) {
   const {skin,hair,cut,eyes,face,glasses}=person
   const wide=[1,1.08,.94][face],jaw=[1,1.06,.96][face]
   const ink=tintFabric(hair,.24), Y=165.7
-  const outline=[10,109,67,103,54,21,162,127,234,93,132,58,172,136,150,149,176,148,152,
-    377,400,378,379,365,397,288,361,323,454,356,389,251,284,332,297,338]
-  const upper=[61,185,40,39,37,0,267,269,270,409,291]
-  const lower=[61,146,91,181,84,17,314,405,321,375,291]
-  const mouthA=[78,191,80,81,82,13,312,311,310,415,308]
-  const mouthB=[78,95,88,178,87,14,317,402,318,324,308]
-  const mouth=new Set([...mouthA,...mouthB])
-  const lip=new Set([...upper,...lower,...mouth,
-    76,77,90,89,88,86,85,179,180,181,15,16,11,12,74,73,72,41,42,38,39,40,
-    306,307,320,319,318,316,315,403,404,405,304,303,302,271,272,268])
   const skinRGB=tintFabric(skin,1)
-  const coords=facePoints.map(([x,y,z],i)=>{
-    const w=wide*(y<0?1+(jaw-1)*Math.min(1,-y/6):1)
-    if(mouth.has(i)){
-      y=-4.23+.085*(x*x/5)+(mouthA.includes(i)?.022:-.022)
-      z=5.52-.265*x*x
-    }
-    if(lip.has(i)) y=-4.23+(y+4.23)*.86+.21*Math.min(1,x*x/6)
-    return [x*w,Y+y*1.04,z+3.26]
-  })
   mesh.material(5)
-  const index=coords.map(([x,y,z],i)=>{
-    const fade=(a,b,w,h)=>Math.exp(-((Math.abs(x)-a)**2/(w*w)+(y-Y-b)**2/(h*h)))
-    const warm=fade(4.5,-1,2.1,1.6)+.52*fade(.8,-1.7,1.3,1)
-    let c=[skinRGB[0],skinRGB[1]*(1-.10*warm),skinRGB[2]*(1-.04*warm)]
-    if(lip.has(i)) c=[c[0]*.81,c[1]*.59,c[2]*.68]
-    const ao=1-.23*fade(3.1,3.0,1.85,1.05)-.25*fade(.94,-2.16,.85,.39)
-      -.17*fade(0,-6,1.7,.44)-.19*fade(0,7.8,7,1.4)
-    return vertex(x,y,z,c,ao)
-  })
-  for(let i=0;i<faceTriangles.length;i+=3)
-    triangle(index[faceTriangles[i]],index[faceTriangles[i+1]],index[faceTriangles[i+2]])
-  // Extend the front boundary into the cranium, sharing its exact contour.
-  let edge=outline.map(i=>index[i])
-  for(let j=1;j<=9;j++){
-    const t=j/9
-    const next=outline.map(i=>{
-      const [x,y,z]=coords[i],u=Math.cos(1.54*t)
-      const radius=7.95*wide
-      const angle=Math.atan2((y-Y)/9,x/radius)
-      return vertex(x*u+Math.cos(angle)*radius*.11*Math.sin(Math.PI*t),
-        Y+(y-Y)*u+t*1.3+Math.sin(angle)*2.1*Math.sin(t*Math.PI),
-        z*(1-t)-10.3*Math.sin(t*1.57),skin,.88)
-    })
-    for(let i=0;i<edge.length;i++){
-      const n=(i+1)%edge.length
-      triangle(edge[i],next[i],edge[n]);triangle(edge[n],next[i],next[n])
+  if(person.headModel===1){
+    // CC0 MakeHuman head, cropped just below the jaw. Keep the wardrobe's
+    // neck, hands, body profile, hair and accessory coordinates.
+    const indices=[]
+    for(let i=0;i<headXYZ.length;i+=3){
+      const x=headXYZ[i]*.01,y=headXYZ[i+1]*.01,z=headXYZ[i+2]*.01
+      const spot=(u,v,a,b)=>Math.exp(-(((Math.abs(x)-u)/a)**2+((y-v)/b)**2))
+      const lip=z>7.81?Math.min(1,1.56*spot(0,-6.91,2.1,.65)):0
+      const blush=z>5?spot(4.4,-2,2.06,1.55):0
+      const rgb=[skinRGB[0]*(1-.16*lip),skinRGB[1]*(1-.47*lip-.13*blush),skinRGB[2]*(1-.38*lip-.07*blush)]
+      const ao=z>5?1-.26*spot(3.1,.15,1.91,.91)-.28*spot(.64,-4.42,.58,.34)
+        -.21*spot(.1,-8.22,1.5,.51)-.15*spot(1,5,5,1.2):.88
+      const w=wide*(1+(jaw-1)*Math.min(1,Math.max(0,-y/7)))
+      // Fit the crown inside the hair cap, and blend the nape into the common neck.
+      const k=Math.max(0,Math.min(1,(y-1.6)/10.4))
+      const neck=Math.max(0,Math.min(1,(-y-7.5)/4.5))*Math.max(0,Math.min(1,(5-z)/2.8))
+      indices.push(vertex(x*w*(1-.16*k-.19*neck),Y+2.72+y-2.47*k,z*(1-.17*k-.56*neck)-neck,rgb,ao))
     }
-    edge=next
-  }
-  strand('#683936',mouthA.map((id,k)=>{
-    const [x,y,z]=coords[id];return [x,y,z+.14,k===0||k===10?.23:1]
-  }),.073,18,5)
-  for(const s of [-1,1]) {
-    const x=3.14*s*wide,y=Y+2.72
-    oval(skin,7.61*s*wide,Y-.57,.13,1.09,2.82,1.46,-.14*s)
-    oval(person.blush,8.05*s*wide,Y-.47,1.18,.54,1.79,.52,-.14*s)
-    strand(skin,[[s*7.7*wide,Y+1.49,1.28],[s*8.46*wide,Y+1.52,1.06],
-      [s*8.64*wide,Y-.33,1.1],[s*8.03*wide,Y-2.41,1.15]],.22)
-    const eye=(u,h,z,w=1)=>[x+s*u*wide,y+h,7.25+z-.23*u-.16*u*u,w]
-    oval('#e8ded6',x,y,6.83,1.35*wide,.53,.53,.07*s,18,7)
-    oval('#2b2123',x,y+.01,7.31,.48,.47,.13,0,16,7)
-    oval(eyes,x,y+.015,7.38,.406,.405,.11,0,14,7)
-    oval('#201822',x,y+.06,7.465,.235,.25,.07,0,12,7)
-    oval('#fffaee',x-.15,y+.21,7.54,.085,.085,.043,0,8,7)
-    strand(ink,[eye(-1.32,-.05,-.04,.21),eye(-.64,.40,.12),eye(.25,.5,.13),
-      eye(1.15,.22,.07),eye(1.48,.13,.01,.25)],.094,12,5)
-    strand(person.blush,[eye(-1.29,-.06,-.07,.2),eye(-.18,-.43,.04),eye(.79,-.26,.04),eye(1.32,.09,.04,.3)],.077)
-    const brow=[107,66,105,63,70].map((id,j)=>{
-      const [x,y,z]=coords[id];return [Math.abs(x)*s,y-(face===1?.59:.33),z+.29,[.58,1,1,.65,.08][j]]
+    for(let i=0;i<headFaces.length;i+=4){
+      const a=indices[headFaces[i]],b=indices[headFaces[i+1]],c=indices[headFaces[i+2]],d=indices[headFaces[i+3]]
+      triangle(a,b,c);triangle(a,c,d)
+    }
+    for(const s of [-1,1]){
+      const x=3.08*wide*s,y=Y+2.72
+      oval('#ede3db',x,y,6.12,1.52*wide,1.32,1.31,0,20,7)
+      oval('#392724',x,y+.03,7.36,.51,.5,.097,0,18,7)
+      oval(eyes,x,y+.04,7.405,.428,.431,.073,0,14,7)
+      oval('#241a1c',x,y+.06,7.45,.239,.242,.062,0,12,7)
+      oval('#fffbee',x-.15,y+.19,7.51,.088,.08,.036,0,9,7)
+      const brow=[[1.63,1.66,8.33,.45],[2.51,1.93,8.14,1],[3.57,2.08,7.81,1],
+        [4.67,1.93,7.22,.71],[5.47,1.51,6.38,.1]]
+      strand(tintFabric(hair,.63),brow.map(([u,v,z,w])=>[s*u*wide,y+v,z,w]),.256,16,7,6)
+    }
+  }else{
+    const outline=[10,109,67,103,54,21,162,127,234,93,132,58,172,136,150,149,176,148,152,
+      377,400,378,379,365,397,288,361,323,454,356,389,251,284,332,297,338]
+    const upper=[61,185,40,39,37,0,267,269,270,409,291]
+    const lower=[61,146,91,181,84,17,314,405,321,375,291]
+    const mouthA=[78,191,80,81,82,13,312,311,310,415,308]
+    const mouthB=[78,95,88,178,87,14,317,402,318,324,308]
+    const mouth=new Set([...mouthA,...mouthB])
+    const lip=new Set([...upper,...lower,...mouth,
+      76,77,90,89,88,86,85,179,180,181,15,16,11,12,74,73,72,41,42,38,39,40,
+      306,307,320,319,318,316,315,403,404,405,304,303,302,271,272,268])
+    const coords=facePoints.map(([x,y,z],i)=>{
+      const w=wide*(y<0?1+(jaw-1)*Math.min(1,-y/6):1)
+      if(mouth.has(i)){
+        y=-4.23+.085*(x*x/5)+(mouthA.includes(i)?.022:-.022)
+        z=5.52-.265*x*x
+      }
+      if(lip.has(i)) y=-4.23+(y+4.23)*.86+.21*Math.min(1,x*x/6)
+      return [x*w,Y+y*1.04,z+3.26]
     })
-    strand(tintFabric(hair,.63),brow,.255,13,7,6)
+    const index=coords.map(([x,y,z],i)=>{
+      const fade=(a,b,w,h)=>Math.exp(-((Math.abs(x)-a)**2/(w*w)+(y-Y-b)**2/(h*h)))
+      const warm=fade(4.5,-1,2.1,1.6)+.52*fade(.8,-1.7,1.3,1)
+      let c=[skinRGB[0],skinRGB[1]*(1-.10*warm),skinRGB[2]*(1-.04*warm)]
+      if(lip.has(i)) c=[c[0]*.81,c[1]*.59,c[2]*.68]
+      const ao=1-.23*fade(3.1,3.0,1.85,1.05)-.25*fade(.94,-2.16,.85,.39)
+        -.17*fade(0,-6,1.7,.44)-.19*fade(0,7.8,7,1.4)
+      return vertex(x,y,z,c,ao)
+    })
+    for(let i=0;i<faceTriangles.length;i+=3)
+      triangle(index[faceTriangles[i]],index[faceTriangles[i+1]],index[faceTriangles[i+2]])
+    // Extend the front boundary into the cranium, sharing its exact contour.
+    let edge=outline.map(i=>index[i])
+    for(let j=1;j<=9;j++){
+      const t=j/9
+      const next=outline.map(i=>{
+        const [x,y,z]=coords[i],u=Math.cos(1.54*t)
+        const radius=7.95*wide
+        const angle=Math.atan2((y-Y)/9,x/radius)
+        return vertex(x*u+Math.cos(angle)*radius*.11*Math.sin(Math.PI*t),
+          Y+(y-Y)*u+t*1.3+Math.sin(angle)*2.1*Math.sin(t*Math.PI),
+          z*(1-t)-10.3*Math.sin(t*1.57),skin,.88)
+      })
+      for(let i=0;i<edge.length;i++){
+        const n=(i+1)%edge.length
+        triangle(edge[i],next[i],edge[n]);triangle(edge[n],next[i],next[n])
+      }
+      edge=next
+    }
+    strand('#683936',mouthA.map((id,k)=>{
+      const [x,y,z]=coords[id];return [x,y,z+.14,k===0||k===10?.23:1]
+    }),.073,18,5)
+    for(const s of [-1,1]) {
+      const x=3.14*s*wide,y=Y+2.72
+      oval(skin,7.61*s*wide,Y-.57,.13,1.09,2.82,1.46,-.14*s)
+      oval(person.blush,8.05*s*wide,Y-.47,1.18,.54,1.79,.52,-.14*s)
+      strand(skin,[[s*7.7*wide,Y+1.49,1.28],[s*8.46*wide,Y+1.52,1.06],
+        [s*8.64*wide,Y-.33,1.1],[s*8.03*wide,Y-2.41,1.15]],.22)
+      const eye=(u,h,z,w=1)=>[x+s*u*wide,y+h,7.25+z-.23*u-.16*u*u,w]
+      oval('#e8ded6',x,y,6.83,1.35*wide,.53,.53,.07*s,18,7)
+      oval('#2b2123',x,y+.01,7.31,.48,.47,.13,0,16,7)
+      oval(eyes,x,y+.015,7.38,.406,.405,.11,0,14,7)
+      oval('#201822',x,y+.06,7.465,.235,.25,.07,0,12,7)
+      oval('#fffaee',x-.15,y+.21,7.54,.085,.085,.043,0,8,7)
+      strand(ink,[eye(-1.32,-.05,-.04,.21),eye(-.64,.40,.12),eye(.25,.5,.13),
+        eye(1.15,.22,.07),eye(1.48,.13,.01,.25)],.094,12,5)
+      strand(person.blush,[eye(-1.29,-.06,-.07,.2),eye(-.18,-.43,.04),eye(.79,-.26,.04),eye(1.32,.09,.04,.3)],.077)
+      const brow=[107,66,105,63,70].map((id,j)=>{
+        const [x,y,z]=coords[id];return [Math.abs(x)*s,y-(face===1?.59:.33),z+.29,[.58,1,1,.65,.08][j]]
+      })
+      strand(tintFabric(hair,.63),brow,.255,13,7,6)
+    }
+  }
+  for(const s of [-1,1]){
+    const x=3.14*s*wide,y=Y+2.72
     if(glasses){
       const rim=[]
       for(let j=0;j<=24;j++){

@@ -106,8 +106,16 @@ export function figureMesh(person,level=1) {
           x+=f*(s*(right*(2*w+fold)-.07)-x)
           z+=f*(cz+Math.sign(front)*(d+.38*fold)*contour-z)
         }
-        vertex(x,y+dy,z,colour,
-          shade*occlusion,u*perimeter,y,kind,print?u:0,print?v:0)
+        // A flat panel id is packed above the material bits. Map the local
+        // width of every cross-section without winding the print around a seam.
+        let px=side
+        if(options.joinLeg) {
+          const leg=options.joinLeg
+          const t=satFit((y-71)/12)
+          px=(leg+side)*.5*(1-t)+x/(2*w)*t
+        }
+        const py=options.panelV ? options.panelV(v) : v
+        vertex(x,y+dy,z,colour,shade*occlusion,u*perimeter,y,kind+8*Number(print),px,py)
       }
       if(!gap) seams.push(pos.length/3-n-1,pos.length/3-1)
     }
