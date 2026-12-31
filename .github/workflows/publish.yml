@@ -70,7 +70,16 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             tag="v$VERSION-build.$GITHUB_RUN_NUMBER"
           fi
-          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+          cd build
+          if [[ "$APK" == *debug* ]]; then
+            mv Garderob.apk "$APK"
+            echo 'Тестовый APK подписан временным ключом. Перед переустановкой экспортируйте данные.' > notes.md
+          fi
+          printf '\nВеб-версия в Docker: `docker run --rm -p 8080:80 %s:%s`\n' "$IMAGE" "$VERSION" >> notes.md
+          sha256sum "$APK" Garderob.html Garderob-web.zip > SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Шкаф $VERSION" \
+            --notes-file notes.md "$APK" Garderob.html Garderob-web.zip SHA256SUMS
+          docker build --provenance=false --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             -t "$IMAGE:$VERSION" -t "$IMAGE:latest" -f - build/web <<'EOF'
           FROM nginx:alpine
@@ -87,12 +96,3 @@ jobs:
           else
             echo "Anonymous pull not confirmed"
           fi
-          cd build
-          if [[ "$APK" == *debug* ]]; then
-            mv Garderob.apk "$APK"
-            echo 'Тестовый APK подписан временным ключом. Перед переустановкой экспортируйте данные.' > notes.md
-          fi
-          printf '\nВеб-версия в Docker: `docker run --rm -p 8080:80 %s:%s`\n' "$IMAGE" "$VERSION" >> notes.md
-          sha256sum "$APK" Garderob.html Garderob-web.zip > SHA256SUMS
-          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Шкаф $VERSION" \
-            --notes-file notes.md "$APK" Garderob.html Garderob-web.zip SHA256SUMS
