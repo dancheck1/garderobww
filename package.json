@@ -1,0 +1,13 @@
+{
+  "name": "garderob",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/model.test.js tests/figure.test.js",
+    "ui": "node tests/ui.cjs",
+    "test:release": "node tests/release.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

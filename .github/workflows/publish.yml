@@ -1,0 +1,169 @@
+name: Publish Garderob
+on:
+  push:
+    branches: [main, 'feature/wardrobe-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: garderob-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+      pages: read
+    outputs:
+      deploy: ${{ steps.site.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check version and branch
+        id: version
+        run: |
+          version=$(awk -F"'" '/versionName /{print $2}' app/build.gradle)
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]]
+          grep -Fq -- "--version-name $version " build.sh
+          newest=$(git ls-remote --heads origin 'feature/wardrobe-*' | sed -En 's|.*wardrobe-v?([0-9.]+)$|\1|p' | sort -V | tail -1)
+          if [[ -n "$newest" && "$(printf '%s\n' "$newest" "$version" | sort -V | tail -1)" != "$version" ]]; then
+            echo "Skipping older version $version"
+            exit 0
+          fi
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v6
+        if: steps.version.outputs.number
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test and build web app
+        if: steps.version.outputs.number
+        run: |
+          npm ci
+          npm test
+          python3 preview.py
+          python3 preview.py --fitting
+          python3 build_web.py
+          test -s build/Garderob.html
+          test -s build/web/index.html
+      - name: Test mobile layouts and service worker upgrades
+        if: steps.version.outputs.number
+        run: |
+          npx playwright install --with-deps chromium webkit
+          npm run test:release
+      - name: Build and verify Android
+        if: steps.version.outputs.number
+        env:
+          KEY_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SIGN_PASS: ${{ secrets.ANDROID_SIGN_PASS }}
+        run: |
+          if [[ -n "$KEY_B64" || -n "$SIGN_PASS" ]]; then
+            : "${KEY_B64:?Missing keystore}" "${SIGN_PASS:?Missing password}"
+            export KEYSTORE="$RUNNER_TEMP/garderob.keystore"
+            trap 'rm -f "$KEYSTORE"' EXIT
+            printf '%s' "$KEY_B64" | base64 -d > "$KEYSTORE"
+            echo 'APK=Garderob.apk' >> "$GITHUB_ENV"
+          else
+            echo 'APK=Garderob-debug.apk' >> "$GITHUB_ENV"
+          fi
+          bash build.sh
+          python3 tests/check-apk.py
+      - name: Check Pages and branch head
+        if: steps.version.outputs.number && github.ref == 'refs/heads/main'
+        id: site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" == "$GITHUB_SHA" ]] || exit 0
+          mode=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null || true)
+          if [[ "$mode" == workflow ]]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::To deploy the web app, enable GitHub Actions under Settings > Pages, then re-run this workflow."
+            echo "Pages is not configured for Actions or is inaccessible. [Configure Pages]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/settings/pages), then re-run all jobs." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.site.outputs.deploy == 'true'
+        with:
+          path: build/web
+      - name: Publish web container and release
+        if: steps.version.outputs.number
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(git ls-remote origin "$GITHUB_REF" | cut -f1)
+          [[ "$head" == "$GITHUB_SHA" ]] || exit 0
+          tag="v$VERSION"
+          existing=$(gh release view "$tag" --json targetCommitish --jq .targetCommitish 2>/dev/null || true)
+          # A merge to main can publish the site from an already released build.
+          if [[ "$existing" =~ ^[0-9a-f]{40}$ && "$existing" != "$GITHUB_SHA" ]]; then
+            git fetch --no-tags --depth=1 origin "$existing"
+            if git diff --quiet "$existing" "$GITHUB_SHA" -- app web tools build.sh build_web.py preview.py settings.gradle .gitattributes; then
+              echo "Keeping release $tag because the app and build inputs are unchanged." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          if [[ -n "$existing" && "$existing" != "$GITHUB_SHA" ]]; then
+            tag="v$VERSION-build.$GITHUB_RUN_NUMBER"
+          fi
+          cd build
+          if [[ "$APK" == *debug* ]]; then
+            mv Garderob.apk "$APK"
+            echo 'Тестовый APK подписан временным ключом. Перед переустановкой экспортируйте данные.' > notes.md
+          fi
+          printf '\nВеб-версия в Docker: `docker run --rm -p 8080:80 %s:%s`\n' "$IMAGE" "$VERSION" >> notes.md
+          sha256sum "$APK" Garderob.html Garderob-web.zip > SHA256SUMS
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Шкаф $VERSION" \
+              --notes-file notes.md "$APK" Garderob.html Garderob-web.zip SHA256SUMS
+          fi
+          cd ..
+          docker build --provenance=false --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE:$VERSION" -t "$IMAGE:latest" -f - build/web <<'EOF'
+          FROM nginx:alpine
+          COPY . /usr/share/nginx/html/
+          EOF
+          docker run -d --name web -p 127.0.0.1:8080:80 "$IMAGE:$VERSION"
+          curl -fsS --retry 10 --retry-delay 1 --retry-all-errors -o "$RUNNER_TEMP/index.html" http://127.0.0.1:8080/
+          cmp "$RUNNER_TEMP/index.html" build/web/index.html
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"
+          if docker --config "$(mktemp -d)" manifest inspect "$IMAGE:latest" >/dev/null 2>&1; then
+            echo "Anonymous pull available"
+          else
+            echo "Anonymous pull not confirmed"
+          fi
+
+  pages:
+    needs: publish
+    if: needs.publish.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check for newer pushes
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+          if [[ "$current" == "$GITHUB_SHA" ]]; then echo "current=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Deploy tested PWA
+        if: steps.head.outputs.current == 'true'
+        id: deployment
+        uses: actions/deploy-pages@v5
