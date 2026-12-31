@@ -8,12 +8,19 @@ in vec4 color;
 in vec4 weave;
 uniform mat4 modelViewMatrix, projectionMatrix;
 uniform mat3 normalMatrix;
+uniform float breath, bodyHeight;
 out vec3 N, P, dye;
 out vec4 fabric;
 flat out int kind, panelId;
 out float garmentZ;
 void main(){
-  vec4 p=modelViewMatrix*vec4(position,1.);
+  vec3 point=position;
+  float lift=smoothstep(.53,.79,point.y/bodyHeight);
+  float chest=lift*(1.-smoothstep(bodyHeight-35.,bodyHeight-23.,point.y));
+  point.y+=breath*(lift*.24+chest*.17);
+  point.z*=1.+.017*chest*breath;
+  point.x*=1.+.004*chest*breath;
+  vec4 p=modelViewMatrix*vec4(point,1.);
   gl_Position=projectionMatrix*p;
   N=normalize(normalMatrix*normal);
   P=p.xyz;
@@ -27,10 +34,10 @@ void main(){
 export const wardrobeFragment = `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
-uniform sampler2DArray swatches;
+uniform sampler2DArray swatches,groom;
 uniform sampler2D artwork;
 uniform vec4 photoFit[4];
-uniform float detail;
+uniform float detail, lighting;
 in vec3 N, P, dye;
 in vec4 fabric;
 flat in int kind, panelId;
@@ -52,7 +59,7 @@ void main(){
   vec3 albedo=dye*dye;
   bool cloth=kind>0&&kind<=4;
   bool skin=kind==5;
-  float rough=skin?.62:kind==7?.32:.77;
+  float rough=skin?.56:kind==7?.32:.77;
   float spec=skin?.34:kind==7?1.12:.45;
   float sheen=0.;
   float tile=kind==3?24.:kind==2?35.:kind==4?54.:32.;
@@ -92,24 +99,35 @@ void main(){
     }
   }
   if(kind==6){
-    float hair=sin(fabric.x*456.+fabric.y*7.5)*.045;
-    albedo*=1.+hair;
-    spec=.6;
-    sheen=.047;
+    if(fabric.z>.5){
+      vec2 lock=texture(groom,vec3(fabric.xy,fabric.z-1.)).rg;
+      if(lock.g<(fabric.z==3.?.52:.35))discard;
+      albedo*=clamp(lock.r*2.,.28,1.52)*(.72+.28*lock.g);
+      if(fabric.z==3.)n=normalize(n+vec3(0.,.12,.52));
+    }else{
+      albedo*=1.+sin(fabric.x*456.+fabric.y*7.5)*.045;
+    }
+    rough=.59;
+    spec=.44;
+    sheen=.051;
   }
-  vec3 left=normalize(vec3(-.69,.86,.63));
-  vec3 right=normalize(vec3(.81,.25,.58));
-  vec3 back=normalize(vec3(.67,.6,-.64));
+  bool day=lighting==1., evening=lighting==2.;
+  vec3 left=normalize(day?vec3(.76,.49,.82):evening?vec3(-.92,.34,.61):vec3(-.69,.86,.63));
+  vec3 right=normalize(vec3(day?-.81:.81,.25,.58));
+  vec3 back=normalize(vec3(day?-.67:.67,.6,-.64));
   float wrap=skin?.27:.1;
   float key=clamp((dot(n,left)+wrap)/(1.+wrap),0.,1.);
   float fill=max(dot(n,right),0.);
   float rim=max(dot(n,back),0.);
   float grazing=pow(max(0.,1.-n.z),3.);
   vec3 light=mix(vec3(.155,.147,.165),vec3(.39,.414,.48),n.y*.5+.5);
-  light+=vec3(1.,.941,.862)*(.97*key)+vec3(.196,.221,.28)*fill;
-  light+=vec3(.92,.878,.827)*rim;
+  vec3 keyTint=day?vec3(.78,.89,1.):evening?vec3(1.11,.71,.43):vec3(.97,.919,.863);
+  vec3 bounce=day?vec3(.36,.34,.3):evening?vec3(.16,.18,.31):vec3(.196,.221,.28);
+  light*=day?vec3(1.01,1.07,1.13):evening?vec3(.72,.66,.69):vec3(1.);
+  light+=keyTint*key+bounce*fill;
+  light+=(evening?vec3(1.,.56,.29):vec3(.86,.86,.88))*rim;
   vec3 lit=albedo*light;
-  lit+=spec*(vec3(1.,.962,.913)*gloss(n,left,rough)+vec3(.43,.48,.59)*gloss(n,right,rough));
+  lit+=spec*(keyTint*gloss(n,left,rough)+vec3(.43,.48,.59)*gloss(n,right,rough));
   lit+=grazing*(sheen*(.52+key)+.088*rim);
   if(skin)lit+=vec3(.057,.012,.007)*grazing*key;
   // Soft shoulder retains the weave and stitch detail on white garments.

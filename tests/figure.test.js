@@ -1,10 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { installAvatar } from '../app/src/main/assets/avatar.js'
 import { fittingQuality } from '../app/src/main/assets/studio-light.js'
 import { styles } from '../app/src/main/assets/art.js'
 import { item } from '../app/src/main/assets/model.js'
 import { makeFigure, garmentCut, fabricKind } from '../app/src/main/assets/figure.js'
-import { fitBasics, fitOutfit, fitProfile, fitSettings, fitSlot } from '../app/src/main/assets/fitting.js'
+import { fitBasics, fitMeasures, fitOutfit, fitProfile, fitSettings, fitSlot } from '../app/src/main/assets/fitting.js'
+
+const baked=readFileSync(new URL('../app/src/main/assets/avatar.bin',import.meta.url))
+installAvatar(baked.buffer.slice(baked.byteOffset,baked.byteOffset+baked.byteLength))
 
 test('Примерка сохраняет только совместимые слои и оставляет одну вещь каждого типа', () => {
   const garments=['dress','pants','tee','hoodie','shoe','down','bag','hat','scarf'].map((type)=>item(type))
@@ -24,6 +29,40 @@ test('Недопустимые параметры аватара сбрасыв�
   assert.deepEqual(fitSettings({height:0,depth:NaN,cut:77,skin:null,eyes:-1,fit:1.5,quality:4,chest:123,legs:87}),initial)
   assert.equal(fitSettings({height:175,cut:-9}).height,175)
   assert.equal(fitSettings({cut:5}).cut,5)
+})
+
+test('Мерки учитывают рост, сохраняют незаполненные поля и сообщают о пределах модели',()=>{
+  const preset=fitSettings({hips:92,light:2,cut:4})
+  const {values,limited}=fitMeasures(preset,{height:170,chest:105.6,legs:83,waist:62,arms:NaN})
+  assert.deepEqual(limited,['waist'])
+  assert.deepEqual(values,{...preset,height:170,chest:110,legs:110,waist:80})
+  assert.equal(preset.waist,100)
+  assert.deepEqual(fitMeasures(preset,{}).values,preset)
+  assert.deepEqual(fitSettings({light:4,pose:-1,motion:7}),fitSettings())
+})
+
+test('У всех шести причёсок есть развертка, поза сохраняет опору и проекцию принтов',()=>{
+  const figure=(cut,pose)=>makeFigure(fitProfile(fitSettings({cut,pose})),fitBasics,true,0)
+  assert.equal(readFileSync(new URL('../app/src/main/assets/groom.bin',import.meta.url)).length,6*256*256*2)
+  for(let cut=0;cut<6;cut++){
+    const g=figure(cut,0)
+    let hair=0,hand=0
+    for(let i=0;i<g.color.length/4;i++){
+      const mat=g.color[i*4+3]
+      if(mat===6&&g.weave[i*4+2]===cut+1)hair++
+      if(mat===5&&g.position[i*3+1]<88&&Math.abs(g.position[i*3])>19)hand++
+    }
+    assert.ok(hair>100&&hand>100)
+  }
+  const a=figure(0,0),b=figure(0,1)
+  assert.deepEqual(a.weave,b.weave)
+  let changed=false
+  for(let i=0;i<a.position.length;i+=3){
+    const y=a.position[i+1]
+    if(y<10)assert.deepEqual(a.position.subarray(i,i+3),b.position.subarray(i,i+3))
+    if(y>70&&Math.abs(a.position[i]-b.position[i])>1.5)changed=true
+  }
+  assert.ok(changed)
 })
 
 test('Геометрия всех фасонов, обеих туфель и крайних пропорций остаётся в пределах бюджета', () => {

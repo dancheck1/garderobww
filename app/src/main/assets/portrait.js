@@ -1,4 +1,5 @@
 import { headXYZ, headFaces } from './head-data.js'
+import { portraitColour, hairPattern } from './avatar.js'
 import { facePoints, faceTriangles } from './face-data.js'
 import { tintFabric } from './figure-mesh.js'
 
@@ -13,14 +14,18 @@ export function makePortrait(mesh, person, hat) {
   if(person.headModel===1){
     // CC0 MakeHuman head, cropped just below the jaw. Keep the wardrobe's
     // neck, hands, body profile, hair and accessory coordinates.
-    const indices=[]
+    const indices=[],pigment=portraitColour()
     for(let i=0;i<headXYZ.length;i+=3){
       const x=headXYZ[i]*.01,y=headXYZ[i+1]*.01,z=headXYZ[i+2]*.01
       const spot=(u,v,a,b)=>Math.exp(-(((Math.abs(x)-u)/a)**2+((y-v)/b)**2))
       const lip=z>7.81?Math.min(1,1.56*spot(0,-6.91,2.1,.65)):0
       const blush=z>5?spot(4.4,-2,2.06,1.55):0
-      const rgb=[skinRGB[0]*(1-.16*lip),skinRGB[1]*(1-.47*lip-.13*blush),skinRGB[2]*(1-.38*lip-.07*blush)]
-      const ao=z>5?1-.26*spot(3.1,.15,1.91,.91)-.28*spot(.64,-4.42,.58,.34)
+      const rgb=[skinRGB[0]*(1-.16*lip),skinRGB[1]*(1-.36*lip-.07*blush),skinRGB[2]*(1-.32*lip-.04*blush)]
+      if(pigment){
+        const blend=z>4?.58:.36
+        for(let c=0;c<3;c++)rgb[c]*=1+blend*(pigment[i+c]/180-1)
+      }
+      const ao=z>5?1-.16*spot(3.1,.15,1.91,.91)-.28*spot(.64,-4.42,.58,.34)
         -.21*spot(.1,-8.22,1.5,.51)-.15*spot(1,5,5,1.2):.88
       const w=wide*(1+(jaw-1)*Math.min(1,Math.max(0,-y/7)))
       // Fit the crown inside the hair cap, and blend the nape into the common neck.
@@ -34,11 +39,14 @@ export function makePortrait(mesh, person, hat) {
     }
     for(const s of [-1,1]){
       const x=3.08*wide*s,y=Y+2.72
-      oval('#ede3db',x,y,6.12,1.52*wide,1.32,1.31,0,20,7)
+      oval('#ded2c9',x,y,6.12,1.52*wide,1.32,1.31,0,20,7)
       oval('#392724',x,y+.03,7.36,.51,.5,.097,0,18,7)
       oval(eyes,x,y+.04,7.405,.428,.431,.073,0,14,7)
       oval('#241a1c',x,y+.06,7.45,.239,.242,.062,0,12,7)
       oval('#fffbee',x-.15,y+.19,7.51,.088,.08,.036,0,9,7)
+      const lid=[[-1.28,-.04,7.43,.2],[-.61,.44,7.51,.76],[.24,.49,7.36,1],
+        [.91,.32,7.02,.74],[1.41,.03,6.61,.12]]
+      strand(tintFabric(hair,.54),lid.map(([u,v,z,w])=>[x+s*u*wide,y+v,z,w]),.078,12,5,6)
       const brow=[[1.63,1.66,8.33,.45],[2.51,1.93,8.14,1],[3.57,2.08,7.81,1],
         [4.67,1.93,7.22,.71],[5.47,1.51,6.38,.1]]
       strand(tintFabric(hair,.63),brow.map(([u,v,z,w])=>[s*u*wide,y+v,z,w]),.256,16,7,6)
@@ -133,6 +141,7 @@ export function makePortrait(mesh, person, hat) {
   // Hair follows the scalp rather than overlapping the face. The root darkens
   // under the part and the tips taper along swept, individually tinted locks.
   mesh.material(6)
+  if(!hat&&hairPattern(mesh,person,wide))return
   const long=['waves','bob','tail'].includes(cut)
   const short=cut==='short'
   const scalp=(a,t,r=0)=>{
