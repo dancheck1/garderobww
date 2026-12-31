@@ -1095,10 +1095,16 @@ function settings() {
    <p id="offlineStatus" role="status"></p>
    <button id="checkUpdate" type="button" class="secondary full">${icon('refresh-cw',18)}Проверить обновления</button>
  </div>
- <p>Шкаф · 3.3 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>
+ <p>Шкаф · 3.4 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>
  <p>FashionCLIP · Patrick John Chia, MIT. FitCheck OutfitTransformer · Erenalp Tunay, CC BY-NC 4.0. Для некоммерческого использования.</p>`,
   )
   const status = $('#offlineStatus')
+  if (window.Android?.checkUpdates) {
+    $('#webUpdates').hidden = false
+    status.textContent = 'Проверяем GitHub при запуске и в фоне. Для фоновых оповещений разрешите уведомления в настройках Android.'
+    $('#checkUpdate').onclick = () => window.Android.checkUpdates()
+    return
+  }
   if (document.querySelector('link[rel=manifest]')) {
     $('#webUpdates').hidden = false
     status.textContent = document.documentElement.dataset.offline || 'Подготовка офлайн-версии…'
