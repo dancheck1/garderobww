@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Check version and branch
@@ -77,10 +77,16 @@ jobs:
           COPY . /usr/share/nginx/html/
           EOF
           docker run -d --name web -p 127.0.0.1:8080:80 "$IMAGE:$VERSION"
-          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8080/ | cmp - build/web/index.html
+          curl -fsS --retry 10 --retry-delay 1 --retry-all-errors -o "$RUNNER_TEMP/index.html" http://127.0.0.1:8080/
+          cmp "$RUNNER_TEMP/index.html" build/web/index.html
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE:$VERSION"
           docker push "$IMAGE:latest"
+          if docker --config "$(mktemp -d)" manifest inspect "$IMAGE:latest" >/dev/null 2>&1; then
+            echo "Anonymous pull available"
+          else
+            echo "Anonymous pull not confirmed"
+          fi
           cd build
           if [[ "$APK" == *debug* ]]; then
             mv Garderob.apk "$APK"
