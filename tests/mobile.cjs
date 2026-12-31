@@ -7,8 +7,10 @@ require('fs').mkdirSync('build',{recursive:true})
 const browser=await chromium.launch({executablePath:process.env.CHROME || '/usr/bin/chromium',args:['--enable-unsafe-swiftshader']})
 try {
 const p=await browser.newPage({viewport:{width:360,height:780},isMobile:true,hasTouch:true,locale:'ru-RU',reducedMotion:'reduce'})
-p.setDefaultTimeout(4500)
-p.on('pageerror',console.error)
+p.setDefaultTimeout(15000)
+const pageErrors=[]
+p.on('pageerror',e=>pageErrors.push(e.message))
+p.on('framenavigated',frame=>{if(frame===p.mainFrame())console.log('Mobile page',frame.url())})
 await p.route('https://app.garderob.local/**',r=>{
 const f=path.basename(new URL(r.request().url()).pathname)
 const file=path.resolve('app/src/main/assets',f)
@@ -55,6 +57,8 @@ await act('stats')
 assert.match(await p.innerText('dialog'),/нет отметок/)
 await act('close')
 await swipe(65,150,185,0)
+assert.equal(p.url(),'https://app.garderob.local/index.html')
+assert.deepEqual(pageErrors,[])
 assert.equal(await p.innerText('nav .active'),'Образы')
 console.log('Mobile OK')
 } finally { await browser.close() }

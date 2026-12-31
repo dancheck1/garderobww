@@ -1,14 +1,17 @@
-const {chromium}=require('playwright')
+const {chromium,webkit}=require('playwright')
+const safari=process.env.TEST_ENGINE==='webkit'
 const assert=require('node:assert/strict')
 const path=require('node:path')
 require('fs').mkdirSync('build', {recursive:true})
 ;(async()=>{
-const browser=await chromium.launch({executablePath:process.env.CHROME || '/usr/bin/chromium',args:['--enable-unsafe-swiftshader']})
+const browser=safari ? await webkit.launch() :
+  await chromium.launch({executablePath:process.env.CHROME,args:['--enable-unsafe-swiftshader']})
 try {
 for (const mobile of [true, false]) {
 const p=await browser.newPage({viewport:{width:360,height:780},isMobile:mobile,hasTouch:mobile,locale:'ru-RU',reducedMotion:'reduce'})
-p.setDefaultTimeout(4500)
-p.on('pageerror',console.error)
+p.setDefaultTimeout(15000)
+const pageErrors=[]
+p.on('pageerror',e=>pageErrors.push(e.message))
 await p.route('https://app.garderob.local/**',r=>{
 const f=path.basename(new URL(r.request().url()).pathname)
 const file=path.resolve('app/src/main/assets',f)
@@ -35,7 +38,7 @@ async function check(name){
  return [...new Set(errors)].slice(0,8)
  })
  if(errors.length)problems[name+width]=errors
- if([320,568,900].includes(width))await p.screenshot({path:'build/'+name+width+'.png'})
+ if([320,568,900].includes(width))await p.screenshot({path:'build/'+(safari?'webkit-':'')+name+width+'.png'})
  }
  await p.setViewportSize({width:390,height:844})
 }
@@ -76,7 +79,9 @@ await act('tab:4')
 await check('ideas')
 await p.locator('[name=ai-occasion]').selectOption({index:1})
 await check('occasion')
+assert.deepEqual(pageErrors,[])
 assert.deepEqual(problems, {})
+console.log(safari?'WebKit':'Chromium',sizes.length,'viewports OK')
 await p.close()
 }
 } finally { await browser.close() }

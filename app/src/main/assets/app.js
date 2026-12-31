@@ -1090,13 +1090,17 @@ function settings() {
  <label class="secondary full">${icon('upload')} Восстановить из файла<input hidden id="restore" type="file" accept="application/json,.json"></label>
  <h3>Личные данные</h3><p>Фото обрабатываются на этом устройстве. Для прогноза отправляются только город или округлённые координаты в Open-Meteo. Место хранится отдельно от копии.</p>
  ${action('location', 'cloud-sun', 'Настройки погоды', 'secondary full')}
- <p id="offlineStatus" hidden></p>
- <p>Шкаф · 3.1 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>
+ <div id="webUpdates" hidden>
+   <h3>Обновления</h3>
+   <p id="offlineStatus" role="status"></p>
+   <button id="checkUpdate" type="button" class="secondary full">${icon('refresh-cw',18)}Проверить обновления</button>
+ </div>
+ <p>Шкаф · 3.3 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>
  <p>FashionCLIP · Patrick John Chia, MIT. FitCheck OutfitTransformer · Erenalp Tunay, CC BY-NC 4.0. Для некоммерческого использования.</p>`,
   )
   const status = $('#offlineStatus')
   if (document.querySelector('link[rel=manifest]')) {
-    status.hidden = false
+    $('#webUpdates').hidden = false
     status.textContent = document.documentElement.dataset.offline || 'Подготовка офлайн-версии…'
   }
 }
