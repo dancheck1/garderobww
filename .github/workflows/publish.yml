@@ -65,17 +65,20 @@ jobs:
           KEY_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           SIGN_PASS: ${{ secrets.ANDROID_SIGN_PASS }}
         run: |
-          if [[ -n "$KEY_B64" || -n "$SIGN_PASS" ]]; then
-            : "${KEY_B64:?Missing keystore}" "${SIGN_PASS:?Missing password}"
-            export KEYSTORE="$RUNNER_TEMP/garderob.keystore"
-            trap 'rm -f "$KEYSTORE"' EXIT
-            printf '%s' "$KEY_B64" | base64 -d > "$KEYSTORE"
-            echo 'APK=Garderob.apk' >> "$GITHUB_ENV"
-          else
-            echo 'APK=Garderob-debug.apk' >> "$GITHUB_ENV"
-          fi
+          : "${KEY_B64:?Missing production keystore}" "${SIGN_PASS:?Missing password}"
+          export KEYSTORE="$RUNNER_TEMP/garderob.keystore"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          printf '%s' "$KEY_B64" | base64 -d > "$KEYSTORE"
+          unset KEY_B64
           bash build.sh
           python3 tests/check-apk.py
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --print-certs build/Garderob.apk | grep -Fx 'Signer #1 certificate SHA-256 digest: 315329f4a9fdbc91d4d9348eef662eef038f894a62ff7c3aefd11897dfbb20bf'
+          code=$(awk '/versionCode / {print $2}' app/build.gradle)
+          [[ "$code" =~ ^[0-9]+$ ]]
+          "$tools/aapt" dump badging build/Garderob.apk | grep -F "package: name='ru.garderob.local' versionCode='$code' versionName='$VERSION'"
+          echo "ANDROID_CODE=$code" >> "$GITHUB_ENV"
+          echo "APK=Garderob.apk" >> "$GITHUB_ENV"
       - name: Check Pages and branch head
         if: steps.version.outputs.number && github.ref == 'refs/heads/main'
         id: site
@@ -115,10 +118,14 @@ jobs:
             tag="v$VERSION-build.$GITHUB_RUN_NUMBER"
           fi
           cd build
-          if [[ "$APK" == *debug* ]]; then
-            mv Garderob.apk "$APK"
-            echo 'Тестовый APK подписан временным ключом. Перед переустановкой экспортируйте данные.' > notes.md
+          previous=$(gh release view --json body --jq .body | sed -nE 's/.*<!-- android:([0-9]+):.*/\1/p')
+          if [[ -n "$previous" && "$previous" -ge "$ANDROID_CODE" ]] && ! gh release view "$tag" >/dev/null 2>&1; then
+            echo "Increase Android versionCode before publishing a new APK."
+            exit 1
           fi
+          digest=$(sha256sum "$APK" | cut -d' ' -f1)
+          printf '<!-- android:%s:%s -->\n' "$ANDROID_CODE" "$digest" > notes.md
+          echo 'Android • Постоянная подпись с версии 3.4. При переходе с тестового APK сначала сохраните и проверьте копию гардероба с фото. Для обновлений с 3.4 и выше устанавливайте поверх текущей версии.' >> notes.md
           printf '\nВеб-версия в Docker: `docker run --rm -p 8080:80 %s:%s`\n' "$IMAGE" "$VERSION" >> notes.md
           sha256sum "$APK" Garderob.html Garderob-web.zip > SHA256SUMS
           if ! gh release view "$tag" >/dev/null 2>&1; then

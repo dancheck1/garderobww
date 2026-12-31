@@ -12,7 +12,7 @@ mkdir -p "$stage/classes"
 sed 's/<manifest /<manifest package="ru.garderob.local" /' "$src/AndroidManifest.xml" > "$stage/AndroidManifest.xml"
 "$tools/aapt2" compile --dir "$src/res" -o "$stage/res.zip"
 "$tools/aapt2" link -I "$sdk" --manifest "$stage/AndroidManifest.xml" -A "$src/assets" \
- --min-sdk-version 26 --target-sdk-version 35 --version-code 9 --version-name 3.3 \
+ --min-sdk-version 26 --target-sdk-version 35 --version-code 10 --version-name 3.4 \
  "$stage/res.zip" -o "$stage/app.apk"
 javac --release 8 -encoding UTF-8 -cp "$sdk" -d "$stage/classes" "$src"/java/ru/garderob/local/*.java
 "$tools/d8" --min-api 26 --lib "$sdk" --output "$stage" "$stage"/classes/ru/garderob/local/*.class

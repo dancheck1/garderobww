@@ -24,6 +24,15 @@ public final class MainActivity extends Activity {
     private static final String ORIGIN = "https://app.garderob.local/";
     private static final int PICK = 1, CAPTURE = 2, EXPORT = 3;
     private WebView web;
+    private final Updates updates=new Updates(this);
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if ("ru.garderob.local.UPDATE".equals(intent.getAction())) updates.check(true);
+    }
+    @Override protected void onDestroy() {
+        updates.destroy();
+        super.onDestroy();
+    }
     private ValueCallback<Uri[]> chooser;
     private String pending;
     private static final int LOCATION = 4;
@@ -148,12 +157,16 @@ public final class MainActivity extends Activity {
         });
         web.addJavascriptInterface(new Backup(), "Android");
         web.loadUrl(ORIGIN+"index.html");
+        updates.start();
     }
 
     private void message(String text) {
         runOnUiThread(() -> Toast.makeText(this,text,Toast.LENGTH_LONG).show());
     }
     public final class Backup {
+        @JavascriptInterface public void checkUpdates() {
+            runOnUiThread(() -> updates.check(true));
+        }
         @JavascriptInterface public void exportJson(String json) {
             runOnUiThread(() -> {
                 if (pending != null) return;
@@ -169,6 +182,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request,result,data);
+        if (updates.onResult(request)) return;
         Uri uri = request == CAPTURE ? CameraFile.PHOTO : data == null ? null : data.getData();
         if (request == EXPORT) {
             String json = pending;
