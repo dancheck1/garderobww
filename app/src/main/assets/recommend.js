@@ -1,3 +1,4 @@
+import { personalPatterns, patternScore, silhouettes } from './patterns.js'
 import { styles } from './art.js'
 import { available } from './model.js'
 import { climate, fitsWeather } from './weather.js'
@@ -26,10 +27,13 @@ export function addReaction(db, action, items) {
   db.taste = { ...profile, events: profile.events.concat(event).slice(-180) }
 }
 
+function bumpSeen(map,key,weight) { map.set(key,(map.get(key)||0)+weight) }
+
 function preferences(db) {
   const taste = db.taste || { votes:{}, events:[] }
   const tags = { ...taste.votes }, items = new Map(), combos = new Map()
   const byId = new Map(db.items.map((row) => [row.id, row]))
+  const patterns = personalPatterns(taste), seen = new Map(), shown = new Map()
   let heat = 0
   for (const event of taste.events) {
     const age = Math.max(0,Date.now()-event.time) / 86400000
@@ -41,7 +45,12 @@ function preferences(db) {
     const value = { like:1.6, wear:2, save:1.2, skip:-1.6, replace:-0.8, shown:-0.08 }[event.action] * weight
     const key = [...event.ids].sort().join('/')
     combos.set(key,(combos.get(key) || 0) + value)
+    if (event.action === 'shown' || event.action === 'wear') {
+      bumpSeen(seen,key,weight)
+      for (const id of event.ids) bumpSeen(shown,id,weight)
+    }
     if (event.action === 'shown') continue
+    patterns.learn(event.ids.map((id)=>byId.get(id)).filter(Boolean),value)
     for (const id of event.ids) {
       const row = byId.get(id)
       if (!row) continue
@@ -49,7 +58,7 @@ function preferences(db) {
       for (const tag of styleTags(row)) tags[tag] = (tags[tag] || 0) + value / event.ids.length
     }
   }
-  return { tags, items, combos, heat:Math.sign(heat) * Math.min(Math.abs(heat)/2,1) }
+  return { tags, items, combos, patterns, seen, shown, heat:Math.sign(heat) * Math.min(Math.abs(heat)/2,1) }
 }
 
 function describe(item, query, profile, targets) {
@@ -57,43 +66,69 @@ function describe(item, query, profile, targets) {
   const style = query.tag ? Number(tags.includes(query.tag)) : 0.6
   const context = event.length ? Number(event.some((t) => tags.includes(t))) : 0.6
   const taste = average(tags.map((t) => profile.tags[t] || 0)) + (profile.items.get(item.id) || 0)
-  const personal = clamp01(0.5 + 0.42*Math.tanh(taste/2) + (item.fav ? 0.1 : 0))
+  const features = profile.patterns.feature(item)
+  const personal = clamp01(0.5 + 0.33*Math.tanh(taste/2) + .29*features.preference + (item.fav ? 0.1 : 0))
   const target = targets[slot(item)]
   let comfort = target ? 1 - 0.38 * Math.abs(item.warmth - target - profile.heat) : 0.7
   if (query.weather?.wet && ['Обувь','Верхняя одежда'].includes(slot(item)) && !item.waterproof)
     comfort *= 0.45
-  const novelty = 1 / (1 + item.sessions.length * 0.2)
+  const explore = query.mode==='explore'
+  const rarity = 1 / (1 + item.sessions.length * .25 + (profile.shown.get(item.id)||0)*.6)
+  // Explore styles without a verdict. Explicitly rejected styles get no bonus.
+  const unfamiliar = tags.some(tag=>profile.tags[tag]<0) ? 0 :
+    average(tags.map(tag=>1/(1+Math.abs(profile.tags[tag]||0))))
+  const novelty = explore ? .66*rarity + .34*unfamiliar : rarity
   const relevance = query.tag && event.length ? 0.65*style + 0.35*context : query.tag ? style : context
-  const priority = 0.45*relevance + 0.25*personal + 0.2*comfort + 0.1*novelty
-  return { item, tags, personal, comfort, novelty, relevance, priority, color:colorName(item.color) }
+  const reference = query.referenceHints?.get(item.id)
+  const priority = .43*relevance + (explore ? .10:.27)*personal + .19*comfort +
+    (explore ? .28:.06)*novelty + .38*(reference??.5)
+  return { item, tags, personal, comfort, novelty, relevance, priority, ...features, reference }
 }
 
-function compatibility(rows) {
-  const pairs = []
-  for (const [k, a] of rows.entries()) {
-    for (const b of rows.slice(k+1)) {
-      const close = a.tags.some((t) => b.tags.includes(t))
-      const mix = a.color === b.color || neutral.has(a.color) || neutral.has(b.color)
-      pairs.push(0.2 + 0.45*Number(close) + 0.35*Number(mix))
-    }
-  }
-  return pairs.length ? average(pairs) : 0.6
+function pairEvidence(a,b,profile) {
+  let map = profile.memo.get(a)
+  if (!map) profile.memo.set(a,map=new Map())
+  if (map.has(b)) return map.get(b)
+  const close = a.tags.some((t) => b.tags.includes(t))
+  const mix = a.color === b.color || neutral.has(a.color) || neutral.has(b.color)
+  const rule = .2 + .45*Number(close) + .35*Number(mix)
+  const pattern = patternScore(a,b,profile.tag)
+  const match = pattern==null ? rule : .24*rule + .76*pattern
+  const pair = { match, pattern, preference:profile.patterns.pair(a,b) }
+  map.set(b,pair)
+  return pair
 }
 
 function scoreBase(rows, profile) {
   const items = rows.map((r) => r.item)
-  const affinity = profile.combos.get(signature(items)) || 0
-  const personal = clamp01(average(rows.map((r) => r.personal)) + 0.22*Math.tanh(affinity))
-  const context = 0.25*average(rows.map((r) => r.relevance)) + 0.20*personal +
-    0.10*average(rows.map((r) => r.comfort)) + 0.05*average(rows.map((r) => r.novelty))
-  const match = compatibility(rows)
-  return { items, context, match, score:context + 0.4*match }
+  const key = signature(items)
+  const affinity = profile.combos.get(key) || 0
+  const pairs = []
+  for (let k=1;k<rows.length;k++)
+    for (let i=0;i<k;i++) pairs.push(pairEvidence(rows[i],rows[k],profile))
+  const pattern = pairs.find((p)=>p.pattern!=null)?.pattern
+  const match = pairs.length ? average(pairs.map((p)=>p.match)) : .6
+  const paired = average(pairs.map((p)=>p.preference))
+  // Keep the exact choice meaningful even when all constituent features saturated.
+  const personal = .62*average(rows.map((r)=>r.personal)) + .19 + .13*Math.tanh(affinity) + .06*paired
+  const mode = profile.mode
+  const explore = mode==='explore'
+  const fresh = 1 / (1 + 4*(profile.seen.get(key)||0))
+  const novelty = .45*average(rows.map((r)=>r.novelty)) + .55*fresh
+  const context = .24*average(rows.map((r)=>r.relevance)) + .10*average(rows.map((r)=>r.comfort)) +
+    (explore ? .09*personal + .17*novelty : .23*personal + .03*novelty)
+  const hints = rows.filter(r=>r.reference!=null)
+  const photoHint = hints.length ? average(hints.map(r=>r.reference)) : .5
+  const tone = rows.find(r=>r.tone>.38)?.color
+  const shape = rows.find(r=>r.shapeVote>.38)?.shape
+  return { items, context, match, pattern, paired, tone, shape, mode, fresh, photoHint,
+    score:context + .4*match + .29*(photoHint-.5) }
 }
 
 export function candidates(db, query) {
   const pinned = new Set(query.pinned || []), hidden = new Set(query.excluded || [])
   const targets = query.weather ? climate(query.weather) : {}
-  const profile = preferences(db)
+  const profile = { ...preferences(db), memo:new Map(), tag:query.tag, mode:query.mode }
   const choices = new Map(), locks = new Map()
   for (const i of db.items) {
     const group = slot(i)
@@ -149,17 +184,28 @@ function scaled(values) {
 
 export function rankLooks(ranked, signals = {}, limit = 3) {
   // Image-image and text-image cosines have different ranges.
-  const reference = scaled(signals.referenceScores || new Map())
-  for (const [id,value] of scaled(signals.referenceText || new Map())) reference.set(id, value)
+  const reference = new Map()
+  const bySlot = new Map(ranked.flatMap(r=>r.items.map(i=>[i.id,slot(i)])))
+  for (const scores of [signals.referenceScores,signals.referenceText]) {
+    const groups = new Map()
+    for (const [id,score] of scores || []) {
+      const group = bySlot.get(id)
+      if (!groups.has(group)) groups.set(group,new Map())
+      groups.get(group).set(id,score)
+    }
+    for (const group of groups.values())
+      for (const [id,value] of scaled(group)) reference.set(id,value)
+  }
   const visual = scaled(signals.visualStyle || new Map())
   const pool = ranked.map((entry) => {
     const { items, match, context } = entry
     const fit = signals.fit?.get(items)
     const similarity = average(items.map((i) => reference.get(i.id) ?? 0.5))
     const style = average(items.map((i) => visual.get(i.id) ?? 0.5))
-    let score = context + 0.4 * (fit ?? match)
+    let score = context + (fit==null ? .4*match : .31*fit + .09*match)
     if (visual.size) score += 0.12 * (style-0.5)
-    if (reference.size) score = 0.65*score + 0.35*similarity
+    if (reference.size) score = .56*score + .32*similarity + .12*(entry.photoHint??.5)
+    else score += .22*((entry.photoHint??.5)-.5)
     const base = signature(items.filter((i) => baseSlots.includes(slot(i))))
     return { ...entry, score, fit, similarity, base }
   })
@@ -168,7 +214,7 @@ export function rankLooks(ranked, signals = {}, limit = 3) {
     for (const option of pool) {
       const overlap = Math.max(0,...results.map((used) =>
         used.items.filter((item) => option.items.includes(item)).length / option.items.length))
-      option.adjusted = option.score - overlap*0.18
+      option.adjusted = option.score - overlap*(option.mode==='explore' ? .29 : .18)
     }
     pool.sort((a,b) => b.adjusted - a.adjusted)
     const next = pool.find((entry) => !results.some((r) => r.base === entry.base)) || pool[0]
@@ -181,6 +227,11 @@ export function rankLooks(ranked, signals = {}, limit = 3) {
 export function explanation(entry, query, coat) {
   const rows = entry.items
   const reasons = []
+  if (entry.mode==='explore' && entry.fresh===1) reasons.push('Свежая комбинация')
+  if (entry.paired>.19) reasons.push('Похоже на любимые сочетания')
+  if (entry.tone) reasons.push('Любимый оттенок — '+entry.tone.toLowerCase())
+  if (entry.shape) reasons.push('Знакомый силуэт — '+silhouettes[entry.shape].toLowerCase())
+  if (entry.pattern>=.58 && reasons.length<2) reasons.push('Частая пара в Fashionpedia')
   if (query.tag && rows.some((i) => styleTags(i).includes(query.tag))) reasons.push(aesthetics[query.tag])
   const requested = occasionTags[query.occasion] || []
   if (requested.length && rows.some((i) => styleTags(i).some((t) => requested.includes(t))))

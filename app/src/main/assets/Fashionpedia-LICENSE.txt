@@ -1,0 +1,12 @@
+Fashionpedia 2020 annotations and ontology © Fashionpedia Consortium.
+Menglin Jia, Mengyun Shi, Mikhail Sirotenko, Yin Cui, Claire Cardie,
+Bharath Hariharan, Hartwig Adam and Serge Belongie.
+Fashionpedia: Ontology, Segmentation, and an Attribute Localization Dataset (ECCV 2020).
+https://fashionpedia.github.io/home/Fashionpedia_download.html
+https://fashionpedia.github.io/home/data_license.html
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+Changes for this app: filtered annotation groups, mapped garment and cut
+attributes, added heuristic style hints and encoded sets by image id.
+No source images, masks, personal details or original photo URLs are included.
+This derivative dataset is distributed under CC BY 4.0. No endorsement implied.

@@ -3,7 +3,7 @@ const {execFileSync}=require('node:child_process')
 const {chromium}=require('playwright')
 const path=require('node:path')
 for (const [engine,suites] of [
-  ['chromium',['mobile','layout','web','updates','fitting']],
+  ['chromium',['mobile','layout','web','updates','fitting','recommend']],
   ['webkit',['layout','updates']],
 ]) {
   for (const suite of suites) {

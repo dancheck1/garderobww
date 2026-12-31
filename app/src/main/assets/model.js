@@ -200,6 +200,8 @@ export function validate(data, stored = false) {
       image(i.photo) && image(i.cut) && image(i.matte ?? '') && ['photo', 'shape', 'cut'].includes(i.view),
     )
     for (const ds of [i.worn, i.washes]) assert(list(ds) && ds.every(date))
+    if (i.silhouette !== undefined)
+      assert(['','slim','regular','relaxed','oversize'].includes(i.silhouette))
     if (i.fashion !== undefined)
       assert(list(i.fashion) && new Set(i.fashion).size === i.fashion.length &&
         i.fashion.every((tag) => Object.hasOwn(aesthetics, tag)))
@@ -253,6 +255,11 @@ export function validate(data, stored = false) {
     assert(votes && Object.getPrototypeOf(votes) === Object.prototype)
     for (const [key, value] of Object.entries(votes))
       assert(Object.hasOwn(aesthetics,key) && [-1,1].includes(value))
+    if (data.taste.photoVotes !== undefined) {
+      const photos = data.taste.photoVotes
+      assert(photos && Object.getPrototypeOf(photos)===Object.prototype)
+      for (const [k,v] of Object.entries(photos)) assert(Object.hasOwn(votes,k) && votes[k]===v)
+    }
     assert(Array.isArray(events) && events.length <= 180)
     for (const e of events) {
       assert(['shown','like','wear','save','replace','skip','warm','cold'].includes(e.action))
