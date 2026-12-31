@@ -49,6 +49,24 @@ export function loadImage(key) {
   return retrieve(db.transaction('images').objectStore('images'), key)
 }
 
+// Derived image features live outside the portable journal. A stale inference
+// must never replace a vector after an edit or a restore in a different tab.
+export function vectorRevision() {
+  return revision
+}
+export async function savedVector(id) {
+  const store = db.transaction('wardrobe').objectStore('wardrobe')
+  const row = await request(store.get('clip:' + id))
+  if (row?.version === 1 && row.data?.length === 512) return row.data
+}
+export function cacheVector(id, data, expected) {
+  const journal = db.transaction('wardrobe', 'readwrite').objectStore('wardrobe')
+  const check = journal.get('revision')
+  check.onsuccess = () => {
+    if (check.result === expected) journal.put({ version: 1, data }, 'clip:' + id)
+  }
+}
+
 // Hydrate only the edited garment or the complete backup, using a consistent read.
 export async function withImages(state) {
   const snapshot = structuredClone(state)
@@ -100,8 +118,14 @@ export function save(state) {
         if (check.result !== expected)
           throw Error('Шкаф изменился в другой вкладке. Обновите страницу.')
         const images = tx.objectStore('images')
-        for (const row of changed) images.put(row, row.id)
-        for (const id of stored) if (!next.has(id)) images.delete(id)
+        for (const row of changed) {
+          images.put(row, row.id)
+          journal.delete('clip:' + row.id.slice(0, 36))
+        }
+        for (const id of stored) if (!next.has(id)) {
+          images.delete(id)
+          journal.delete('clip:' + id.slice(0, 36))
+        }
         journal.put(compact, 'current')
         journal.put((expected || 0) + 1, 'revision')
       } catch (e) {

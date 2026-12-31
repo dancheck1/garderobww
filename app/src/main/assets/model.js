@@ -156,6 +156,7 @@ export function removeLook(db, key) {
 }
 export function removeItem(db, key) {
   db.items = db.items.filter((i) => i.id !== key)
+  if (db.taste) db.taste = { ...db.taste, events:db.taste.events.filter((e) => !e.ids.includes(key)) }
   for (const l of [...db.looks]) {
     l.parts = l.parts.filter((p) => p.id !== key)
     if (!l.parts.length) removeLook(db, l.id)
@@ -247,5 +248,17 @@ export function validate(data, stored = false) {
         string(b.notes),
     )
   for (const w of data.wishes) assert(string(w.notes))
+  if (data.taste !== undefined) {
+    const { votes, events } = data.taste
+    assert(votes && Object.getPrototypeOf(votes) === Object.prototype)
+    for (const [key, value] of Object.entries(votes))
+      assert(Object.hasOwn(aesthetics,key) && [-1,1].includes(value))
+    assert(Array.isArray(events) && events.length <= 180)
+    for (const e of events) {
+      assert(['shown','like','wear','save','replace','skip','warm','cold'].includes(e.action))
+      assert(Number.isFinite(e.time) && list(e.ids) && e.ids.length > 0 && e.ids.length <= 5)
+      assert(new Set(e.ids).size === e.ids.length && e.ids.every(hasItem))
+    }
+  }
   return data
 }

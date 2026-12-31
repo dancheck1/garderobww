@@ -16,21 +16,23 @@ def embedded_font(match):
     return f'url(data:font/woff2;base64,{encoded(match.group(1))})'
 
 css = re.sub(r'url\(([^)]+\.woff2)\)', embedded_font, read('style.css'))
-files = {name:encoded(name) for name in ['ort.js','matte.js','engine.wasm','u2netp.onnx','types.onnx','three.js']}
-modules = ['const embedded = '+json.dumps(files), '''
+files = ['ort.js','matte.js','engine.wasm','u2netp.onnx','types.onnx','three.js',
+         'score-worker.js','fitcheck.onnx','captions.bin'] + [f'fashion-{n}.bin' for n in range(5)]
+modules = ['''
 async function binary(name){
- const value=atob(embedded[name])
+ const value=atob(document.getElementById('asset-'+name).textContent)
  const out=new Uint8Array(value.length)
  for(let i=0;i<value.length;i++)out[i]=value.charCodeAt(i)
  return out.buffer
 }
 ''']
-for name in ['icons', 'controls', 'art', 'storage', 'images', 'traits', 'photo', 'model','weather','sky','studio','picker','inspector','app']:
+for name in ['icons', 'controls', 'art', 'storage', 'images', 'traits', 'photo', 'model','weather','sky','studio','picker','inspector','captions','vision','recommend','taste','ideas','app']:
     code = read(name + '.js')
     code = re.sub(r"import \{[^}]*\} from '[^']+'", '', code)
     code = code.replace('export ', '')
     if name == 'storage':
-        code = 'const {openDB,save,loadImage,withImages}=(()=>{\n'+code+'\nreturn {openDB,save,loadImage,withImages}})()'
+        public = 'openDB,save,loadImage,withImages,vectorRevision,savedVector,cacheVector'
+        code = 'const {'+public+'}=(()=>{\n'+code+'\nreturn {'+public+'}})()'
     modules.append(code)
 script = '\n;\n'.join(modules)
 digest = b64encode(sha256(script.encode()).digest()).decode()
@@ -40,4 +42,11 @@ html = html.replace('<script type="module" src="app.js"></script>', '<script typ
 for file in sorted(assets.glob('*-LICENSE.txt')):
     html += '\n<!-- '+read(file.name)+' -->'
 Path('build').mkdir(exist_ok=True)
-Path('build/Garderob.html').write_text(html, encoding='utf8')
+with Path('build/Garderob.html').open('w', encoding='utf8', newline='\n') as stream:
+    before, after = html.split('</body>', 1)
+    stream.write(before)
+    for name in files:
+        stream.write(f'<script type="application/octet-stream" id="asset-{name}">')
+        stream.write(encoded(name))
+        stream.write('</script>\n')
+    stream.write('</body>'+after)

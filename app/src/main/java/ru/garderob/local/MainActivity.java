@@ -92,15 +92,15 @@ public final class MainActivity extends Activity {
                 String url = r.getUrl().toString();
                 if (url.startsWith(ORIGIN)) {
                     String path = url.substring(ORIGIN.length());
-                    if (path.matches("[A-Za-z0-9_-]+\\.(html|js|css|woff2|txt|wasm|onnx)")) {
+                    if (path.matches("[A-Za-z0-9_-]+\\.(html|js|css|woff2|txt|wasm|onnx|bin)")) {
                         String type = path.endsWith(".wasm") ? "application/wasm" :
-                                path.endsWith(".onnx") ? "application/octet-stream" :
+                                path.endsWith(".onnx") || path.endsWith(".bin") ? "application/octet-stream" :
                                 path.endsWith(".js") ? "application/javascript" :
                                 path.endsWith(".css") ? "text/css" :
                                 path.endsWith(".woff2") ? "font/woff2" :
                                 path.endsWith(".html") ? "text/html" : "text/plain";
                         try {
-                            return new WebResourceResponse(type, type.startsWith("font") || path.endsWith(".onnx") || path.endsWith(".wasm") ? null : "UTF-8",
+                            return new WebResourceResponse(type, type.startsWith("font") || path.endsWith(".bin") || path.endsWith(".onnx") || path.endsWith(".wasm") ? null : "UTF-8",
                                     getAssets().open(path));
                         } catch (IOException ignored) { }
                     }

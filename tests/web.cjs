@@ -45,7 +45,8 @@ async function checkWeb() {
     await page.goto(url)
     await page.waitForSelector('.rail .card')
     const cached = await page.evaluate(async () => {
-      const models = ['types.onnx', 'u2netp.onnx', 'engine.wasm']
+      const models = ['types.onnx', 'u2netp.onnx', 'engine.wasm', 'fitcheck.onnx', 'captions.bin',
+        ...Array.from({ length:5 }, (_,i) => 'fashion-' + i + '.bin')]
       return Promise.all(models.map(async (name) => (await (await fetch(name)).arrayBuffer()).byteLength))
     })
     assert.ok(cached.every((bytes) => bytes > 1000000))
@@ -63,6 +64,19 @@ async function checkWeb() {
     await second.reload()
     await second.waitForSelector('.rail .card')
     assert.equal(await second.locator('.rail .card').count(), 2)
+    await second.click('[data-a="tab:5"]')
+    await second.click('[data-a="ai-start"]')
+    await second.waitForSelector('.proposal')
+    assert.match(await second.locator('.proposalMeta').innerText(),/свойствам/)
+    await second.locator('#inspiration').setInputFiles('docs/activity.png')
+    await second.waitForSelector('.inspiration img')
+    await second.click('[data-a="ai-start"]')
+    await second.waitForSelector('.proposal',{timeout:60000})
+    assert.match(await second.locator('#aiProgress').innerText(),/сходство/)
+    await second.evaluate(() => { window.Worker = class { constructor() { throw Error('simulate low memory') } } })
+    await second.click('[data-a="ai-start"]')
+    await second.waitForSelector('#aiProgress:has-text("Анализ фото недоступен")')
+    assert.equal(await second.locator('.proposal').count(),1)
     assert.deepEqual(errors, [])
     console.log('OK: desktop, offline start, cached models, offline writes, stale tab protection')
   } finally { await browser.close() }

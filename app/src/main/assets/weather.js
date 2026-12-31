@@ -108,23 +108,39 @@ export function parseForecast(data) {
     stamp: Date.now(),
   }
 }
+export function climate(w) {
+  const t = w.min, cold = t < 5, hot = t >= 23
+  const top = cold ? 4 : t < 15 ? 3 : hot ? 1 : 2
+  return {
+    'Верх': top,
+    'Платья': top,
+    'Низ': cold ? 4 : hot && !w.wet ? 1 : 3,
+    'Обувь': cold ? 4 : hot && !w.wet ? 1 : w.wet ? 3 : 2,
+    'Верхняя одежда': t < 14 || w.wind >= 8 || w.wet ? (cold ? 5 : t < 10 ? 4 : 2) : 0,
+  }
+}
+export function fitsWeather(i, w, targets) {
+  if (!w) return true
+  const group = styles[i.style][1], target = targets[group]
+  if (target === 0 || (target && Math.abs(i.warmth - target) > 1)) return false
+  if (w.min < 5 && i.season === 'Лето') return false
+  if (w.min >= 23 && i.season === 'Зима') return false
+  if (w.min >= 18 && group === 'Аксессуары' && i.warmth >= 4) return false
+  return !(w.wet && i.style === 'sandal')
+}
+
 export function outfitFor(items, w) {
   const t = w.min
   const cold = t < 5,
     hot = t >= 23,
     windy = w.wind >= 8
+  const targets = climate(w)
   const season = cold ? 'Зима' : hot ? 'Лето' : null
   const rows = []
-  function choose(label, group, target, advice, rainProof = false) {
+  function choose(label, group, advice, rainProof = false) {
+    const target = targets[group]
     const ranked = items
-      .filter((i) => available(i) && styles[i.style][1] === group)
-      .filter(
-        (i) =>
-          Math.abs(i.warmth - target) <= 1 &&
-          !(cold && i.season === 'Лето') &&
-          !(hot && i.season === 'Зима') &&
-          !(w.wet && i.style === 'sandal'),
-      )
+      .filter((i) => available(i) && styles[i.style][1] === group && fitsWeather(i, w, targets))
       .map((i) => ({
         i,
         score:
@@ -152,7 +168,6 @@ export function outfitFor(items, w) {
   const top = choose(
     'Верх',
     'Верх',
-    cold ? 4 : t < 15 ? 3 : hot ? 1 : 2,
     cold
       ? 'Свитер или тёплый джемпер'
       : t < 15
@@ -164,17 +179,15 @@ export function outfitFor(items, w) {
   const bottom = choose(
     'Низ',
     'Низ',
-    cold ? 4 : hot && !w.wet ? 1 : 3,
     cold ? 'Утеплённые брюки' : hot && !w.wet ? 'Шорты или лёгкая юбка' : 'Джинсы или брюки',
   )
-  const dress = choose('Платье', 'Платья', cold ? 4 : hot ? 1 : t < 15 ? 3 : 2, 'Платье по погоде')
+  const dress = choose('Платье', 'Платья', 'Платье по погоде')
   if (dress.pick && (!top.pick || !bottom.pick || dress.score > (top.score + bottom.score) / 2))
     rows.push(dress)
   else rows.push(top, bottom)
   rows.push(choose(
     'Обувь',
     'Обувь',
-    cold ? 4 : hot && !w.wet ? 1 : w.wet ? 3 : 2,
     cold
       ? 'Тёплые ботинки с протектором'
       : w.wet
@@ -184,11 +197,10 @@ export function outfitFor(items, w) {
           : 'Кеды или кроссовки',
     w.wet,
   ))
-  if (t < 14 || windy || w.wet)
+  if (targets['Верхняя одежда'])
     rows.push(choose(
       'Верхний слой',
       'Верхняя одежда',
-      cold ? 5 : t < 10 ? 4 : 2,
       cold
         ? 'Пуховик или тёплое пальто'
         : w.wet

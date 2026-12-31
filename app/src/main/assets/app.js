@@ -6,6 +6,8 @@ import { cities, forecast, locate, skyNames, outfitFor } from './weather.js'
 import { attachInspector } from './inspector.js'
 import { aesthetics, colorName, matchesStyle, styleTags } from './traits.js'
 import { showStudio } from './studio.js'
+import { createIdeas } from './ideas.js'
+import { addReaction, signature } from './recommend.js'
 import { showSky } from './sky.js'
 import { readPhoto, recognizeType, imageContext, retouch, encodeMask } from './photo.js'
 import {
@@ -86,6 +88,7 @@ function toast(msg) {
   toastTimer = setTimeout(() => $('#toast').classList.remove('show'), 2800)
 }
 function modal(title, body, kind = '') {
+  if (tab === 5) planner.interrupt()
   mode = kind
   document.body.append($('#toast'))
   sheet.className = kind
@@ -134,12 +137,17 @@ async function commit(change, msg = 'Сохранено', after = () => {}) {
     await save(db)
   } catch (e) {
     db = before
+    if (tab === 5) {
+      planner.stop()
+      render()
+    }
     toast(e.message)
     return
   } finally {
     saveLock = false
     main.removeAttribute('aria-busy')
   }
+  if (tab === 5 && sheet.open && mode !== 'feedback') planner.stop()
   close()
   render()
   after()
@@ -305,6 +313,7 @@ async function refreshForecast(target = place, interactive = false) {
         const node = $('main .forecast')
         if (node) node.outerHTML = weatherCard()
       }
+      if (tab === 5 && !weatherError) planner.weatherChanged()
       if (interactive && sheet.open && ['place', 'weather'].includes(mode)) {
         if (weatherError && mode === 'place') $('#weatherError').textContent = weatherError
         else forecastSheet()
@@ -318,7 +327,8 @@ function refreshIfNeeded() {
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     refreshIfNeeded()
-    if (!sheet.open) render()
+    // Keep an active inspiration file input alive when returning from the system gallery.
+    if (!sheet.open && tab !== 5) render()
   }
 })
 function closet() {
@@ -362,6 +372,10 @@ function closet() {
   )
 }
 
+const planner = createIdeas({
+  state: () => db, forecastNow:freshSky, render, modal, close, commit, toast, art, seasons,
+  log: (ids) => log(today(), ids, undefined, true),
+})
 function recommendations() {
   const groups = new Map()
   for (const row of db.items) {
@@ -370,14 +384,14 @@ function recommendations() {
       groups.get(key).push(row)
     }
   }
-  if (!groups.size) return header('Идеи') +
+  if (!db.items.length) return header('Идеи') + planner.panel() +
     `<section class="coming">
       <div class="studio" aria-hidden="true">${icon('sparkles', 72)}</div>
-      <h2>Соберите вещи по стилям</h2>
-      <p>Добавьте одежду с фото или выберите стили в карточке вещи.</p>
+      <h2>Соберите первый комплект</h2>
+      <p>Добавьте верх и низ или платье. Для оценки сочетаний сфотографируйте каждую вещь.</p>
       ${action('add', 'plus', 'Добавить вещь')}
     </section>`
-  return header('Идеи', round('search', 'search', 'Поиск по стилю')) +
+  return header('Идеи', round('search', 'search', 'Поиск по стилю')) + planner.panel() +
     [...groups].sort((a, b) => b[1].length - a[1].length).map(([key, rows]) => {
       const complete = hasBase(rows.filter((i) => available(i)))
       const title = btn('styleSearch:' + key, aesthetics[key] + ' <small>' + rows.length + '</small>' + icon('chevron-right', 16))
@@ -679,7 +693,7 @@ async function brush() {
   }
 }
 let sessionRef
-function log(d, ids = [], ref) {
+function log(d, ids = [], ref, suggested = false) {
   if (!db.items.length) return handle('add')
   selected = ids
   sessionRef = ref
@@ -687,7 +701,7 @@ function log(d, ids = [], ref) {
   const old = only?.sessions.find((s) => s.id === ref)
   modal(
     old ? 'Изменить носку' : 'Добавить носку',
-    `<form id="wearForm">
+    `<form id="wearForm" data-outfit="${suggested ? [...ids].sort().join('/') : ''}">
  ${old ? '<h3>' + esc(only.name) + '</h3>' : ''}
  <div class="pair">${input('Дата', 'day', d, 'type="date" max="' + today() + '" required')}${input('Сколько часов', 'hours', old?.hours || 8, 'type="number" min=".25" max="24" step="0.25" required')}</div>
  <div class="chips presets">${[0.5, 1, 2, 4, 8, 12].map((h) => btn('duration:' + h, h === 0.5 ? '30 мин' : h + ' ч')).join('')}</div>
@@ -1078,7 +1092,8 @@ function settings() {
  <h3>Личные данные</h3><p>Фото обрабатываются на этом устройстве. Для прогноза отправляются только город или округлённые координаты в Open-Meteo. Место хранится отдельно от копии.</p>
  ${action('location', 'cloud-sun', 'Настройки погоды', 'secondary full')}
  <p id="offlineStatus" hidden></p>
- <p>Шкаф · 2.2 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>`,
+ <p>Шкаф · 3.0 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>
+ <p>FashionCLIP · Patrick John Chia, MIT. FitCheck OutfitTransformer · Erenalp Tunay, CC BY-NC 4.0. Для некоммерческого использования.</p>`,
   )
   const status = $('#offlineStatus')
   if (document.querySelector('link[rel=manifest]')) {
@@ -1108,12 +1123,14 @@ function toggle(arr, k) {
   else arr.push(k)
 }
 function navigate(n) {
+  if (tab === 5 && n !== 5) planner.stop()
   close()
   tab = n
   render()
   window.scrollTo(0, 0)
 }
 function handle(a, k, v) {
+  if (a.startsWith('ai-')) return planner.handle(a.slice(3), k, v)
   const i = find(k),
     l = findLook(k)
   switch (a) {
@@ -1380,7 +1397,10 @@ function handle(a, k, v) {
           cat = 0
         },
         'Гардероб восстановлен',
-        () => navigate(0),
+        () => {
+          planner.reset()
+          navigate(0)
+        },
       )
   }
 }
@@ -1389,11 +1409,20 @@ document.addEventListener('click', (e) => {
   if (b && !saveLock) handle(...b.dataset.a.split(':'))
 })
 document.addEventListener('change', async (e) => {
+  if (e.target.name?.startsWith('ai-')) {
+    const field = e.target
+    return planner.update(field.name.slice(3), field.type === 'checkbox' ? field.checked : field.value)
+  }
   const file = e.target.files?.[0]
   if (!file) return
   const target = e.target
   target.value = ''
   try {
+    if (target.id === 'inspiration') {
+      const { photo } = await readPhoto(file, false)
+      if (target.isConnected) planner.update('reference',photo)
+      return
+    }
     if (target.id === 'restore') {
       const data = upgrade(JSON.parse(await file.text()))
       if (!target.isConnected) return
@@ -1430,11 +1459,14 @@ document.addEventListener('submit', (e) => {
   const form = e.target,
     f = Object.fromEntries(new FormData(form))
   const key = form.id
+  if (key === 'constraints') return planner.handle('apply')
   if (key === 'city') return findTown(f.city)
   if (key === 'wearForm') {
     if (!selected.length) return toast('Выберите вещи')
     return commit(() => {
       for (const key of selected) recordWear(find(key), f.day, Number(f.hours), f.level, sessionRef)
+      const rows = selected.map(find)
+      if (form.dataset.outfit === signature(rows)) addReaction(db,'wear',rows)
     }, 'Записано в календарь')
   }
   if (key === 'item') {

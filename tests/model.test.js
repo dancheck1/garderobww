@@ -301,3 +301,109 @@ test('Проверка копии принимает новые метки, от
     assert.throws(() => upgrade(data))
   }
 })
+
+import { addReaction, candidates, explanation, rankLooks, signature } from '../app/src/main/assets/recommend.js'
+import { captions } from '../app/src/main/assets/captions.js'
+import { aesthetics } from '../app/src/main/assets/traits.js'
+
+const wardrobe = (...kinds) => ({...blank(), items:kinds.map((kind) => item(kind))})
+
+test('Ограничения подбора исключают стирку, бельё, чужой сезон и скрытые вещи', () => {
+  const db = wardrobe('tee','long','shirt','knit','jeans','skirt','socks','underwear','loafer','boot')
+  const [tee,long,shirt,knit,jeans,skirt,,,loafer,boot] = db.items
+  long.status = 'basket'
+  knit.season = 'Зима'
+  recordWear(shirt, dateKey(), 18, 'normal')
+  const query = { pinned:[skirt.id], excluded:[boot.id], season:'Лето' }
+  const pool = candidates(db,query)
+  assert.deepEqual(pool.ranked.map(({items}) => items),[[tee,skirt,loafer]])
+  for (const pinned of [[shirt.id],[knit.id],[long.id],[boot.id],[jeans.id,skirt.id],['missing']])
+    assert.ok(candidates(db,{...query,pinned}).error)
+  assert.ok(candidates(db,{...query,tag:'tech'}).error)
+  assert.ok(candidates(blank(),{}).error)
+})
+
+test('Для маленького шкафа подбор охватывает все допустимые комбинации двух основ', () => {
+  const db = wardrobe('tee','shirt','pants','jeans','dress','shoe','boot')
+  const [a,b,c,d,e,f,g] = db.items
+  const expected = [[a,c],[a,d],[b,c],[b,d],[e]].flatMap((base) => [f,g].map((s) => signature([...base,s])))
+  const { ranked } = candidates(db,{})
+  assert.deepEqual(ranked.map((r) => signature(r.items)).sort(),expected.sort())
+  assert.equal(new Set(rankLooks(ranked).map((r) => r.base)).size,3)
+  assert.ok(candidates(db,{pinned:[a.id,e.id]}).error)
+  const fixed = candidates(db,{pinned:[e.id,g.id]})
+  assert.deepEqual(fixed.ranked.map((r) => r.items),[[e,g]])
+})
+
+test('Мороз и осадки ограничивают подбор и дают проверяемое объяснение', () => {
+  const warm = wardrobe('tee','shorts','scarf','cap','shoe')
+  for (const q of [{season:'Лето'},{weather:{min:28,wet:false,wind:0}}])
+    assert.deepEqual(candidates(warm,q).ranked[0].items.map((i) => i.style),['tee','shorts','shoe'])
+  const db = wardrobe('tee','knit','jeans','shorts','boot','sandal','down','bag')
+  const query = {weather:{min:-4,wind:4,wet:true}}
+  const result = candidates(db,query)
+  assert.deepEqual(result.ranked[0].items.map((i) => i.style),['knit','jeans','boot','down','bag'])
+  assert.match(explanation(result.ranked[0],query,result.coat),/защиту от дождя/)
+  assert.ok(candidates(db,{...query,pinned:[db.items[0].id]}).error)
+  const noShoes = candidates(wardrobe('knit','jeans'),query)
+  assert.match(explanation(noShoes.ranked[0],query,noShoes.coat),/обувь.*верхний слой/)
+})
+
+test('Меняются рейтинги с оценкой модели, примером по фото и явной обратной связью', () => {
+  const db = wardrobe('tee','tee','jeans')
+  const [a,b] = db.items
+  const { ranked } = candidates(db,{})
+  const fit = new Map([[ranked[0].items,0.1],[ranked[1].items,0.9]])
+  assert.equal(rankLooks(ranked,{fit})[0].items[0],b)
+  const referenceScores = new Map([[a.id,0.72],[b.id,0.94]])
+  assert.equal(rankLooks(ranked,{referenceScores})[0].items[0],b)
+  addReaction(db,'wear',ranked[1].items)
+  const first = () => rankLooks(candidates(db,{}).ranked)[0].items[0]
+  assert.equal(first(),b)
+  addReaction(db,'skip',ranked[1].items)
+  addReaction(db,'like',ranked[0].items)
+  assert.equal(first(),a)
+  assert.equal(signature([a,b]),signature([b,a]))
+})
+
+test('Оценки стилей и тепла влияют на разные компоненты подбора', () => {
+  const db = wardrobe('tee','tee','skirt')
+  const [a,b] = db.items
+  a.fashion = ['street']
+  b.fashion = ['smart']
+  db.taste = {votes:{smart:1,street:-1},events:[]}
+  assert.equal(rankLooks(candidates(db,{}).ranked)[0].items[0],b)
+  delete db.taste
+  b.fashion = [...a.fashion]
+  b.warmth = 3
+  const query = {weather:{min:17,wind:0,wet:false}}
+  const order = () => rankLooks(candidates(db,query).ranked)[0].items[0]
+  addReaction(db,'cold',[a])
+  assert.equal(order(),b)
+  addReaction(db,'warm',[b])
+  addReaction(db,'warm',[b])
+  assert.equal(order(),a)
+})
+
+test('История ограничена, переносится с копией и очищается при удалении вещи', () => {
+  const db = wardrobe('tee','jeans')
+  for (let k=0;k<200;k++) addReaction(db,'shown',db.items)
+  assert.equal(db.taste.events.length,180)
+  assert.deepEqual(upgrade(structuredClone(db)),db)
+  for (const patch of [{action:'unknown'},{ids:['missing']},{ids:[db.items[0].id,db.items[0].id]},{time:null}]) {
+    const copy = structuredClone(db)
+    Object.assign(copy.taste.events[0],patch)
+    assert.throws(() => upgrade(copy))
+  }
+  removeItem(db,db.items[0].id)
+  assert.equal(db.taste.events.length,0)
+  assert.doesNotThrow(() => validate(db))
+})
+
+test('Словарь FashionCLIP покрывает стили и каждый тип одежды для подбора', () => {
+  for (const tag of Object.keys(aesthetics)) assert.ok(captions.includes(tag))
+  for (const [type,[,group]] of Object.entries(styles)) {
+    if (group === 'Бельё') continue
+    for (const hex of palette) assert.ok(captions.includes(type+'/'+colorName(hex)))
+  }
+})
