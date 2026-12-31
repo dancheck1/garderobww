@@ -1,211 +1,348 @@
-import { figureMesh } from './figure-mesh.js'
+import { figureMesh, tintFabric, gaussFit } from './figure-mesh.js'
 import { makePortrait } from './portrait.js'
 
-// The avatar always wears a complete outfit, including when a single item is selected.
-export function makeFigure(T, person, clothes, print) {
-  const mesh=figureMesh(T,person.height)
-  const { loft, oval, strand }=mesh
-  const { skin }=person
-  const { top, bottom, shoes, outer, head, scarf, bag }=clothes
-  const jacket = outer?.style, padded=jacket==='down', formal=['blazer','coat'].includes(jacket)
-  const dress = top.style==='dress', skirt = dress || bottom.style==='skirt'
-  const upper = top.style, lower = bottom.style
-  const shoulder=person.shoulders/100, hips=person.hips/100, depth=person.depth/100
-  const fit=person.fit, extra=fit*1.3, shirt=top.color
-  const waist=17.7*(hips+shoulder)/2 + extra
-  const hip=18.8*hips+extra, chest=19.3*shoulder+extra
-  const hem=dress ? 95 : 92-fit*3
-  const tone=(c,k) => '#' + new T.Color(c).multiplyScalar(k).getHexString()
-  const white='#fbfaf3'
-  const D=(rows) => rows.map(([y,w,d,x,z,shade]) => [y,w,d*depth,x,z,shade])
+// Surface codes 1–4 map directly to the four cloth texture array layers.
+export function fabricKind(row) {
+  const name=row.material?.toLowerCase()||''
+  if (/кож|leather/.test(name)) return 4
+  if (/деним|джинс|denim/.test(name)) return 2
+  if (/шерст|кашемир|вяза|wool|knit/.test(name)) return 3
+  if (/хлоп|cotton|лён|лен\b/.test(name)) return 1
+  if (row.style==='jeans') return 2
+  if (['knit','cardigan','jumper','scarf','cap','coat'].includes(row.style)) return 3
+  if (['bag','boot','loafer','highboot'].includes(row.style)) return 4
+  return 1
+}
+
+export function garmentCut(row,person) {
+  const auto={slim:-1,regular:0,relaxed:.58,oversize:1}
+  return row.fitPreview ?? (person.byItem?auto[row.silhouette]:undefined) ?? person.fit
+}
+
+export function makeFigure(person,clothes,print=false,level=1) {
+  const mesh=figureMesh(person,level)
+  const {loft,oval,strand}=mesh
+  const {skin}=person
+  const {top,bottom,shoes,mid,outer,head,scarf,bag}=clothes
+  const dress=top.style==='dress',skirt=dress||bottom.style==='skirt'
+  const upper=top.style,lower=bottom.style
+  const shoulder=person.shoulders/100,hips=person.hips/100,depth=person.depth/100
+  const fit=garmentCut(top,person),trouserFit=garmentCut(dress?top:bottom,person)
+  const volume=fit>0?fit*3.1:fit*1.35
+  const hip=18.3*hips,waist=15.9*person.waist/100,chest=18.34*person.chest/100
+  const pelvis=hip+1.6+Math.max(0,trouserFit)*.8
+  const tone=tintFabric,white='#f6f1e7'
+  const D=(rows)=>rows.map(([y,w,d,x,z,shade])=>[y,w,d*depth,x,z,shade])
+  const coats=[mid,outer].filter(Boolean)
+  const padded=outer?.style==='down'
+  const jacket=outer?.style
+  const hood=upper==='hoodie'||mid?.style==='hoodie'||jacket==='windbreaker'
+  const sleeveRow=outer||mid||top
+  const sleeves=coats.length||!['tee','tank','polo','dress','blouse'].includes(upper)
+  const tank=upper==='tank'&&!coats.length
+  const amount=trouserFit>0?2.16*trouserFit:trouserFit*1.44
+  const legSplay=10.4*hips+1.94+Math.max(0,amount)*.38
 
   function footwear(s,x) {
     const {color:c,style}=shoes
     const sporty=['shoe','sneaker'].includes(style), sandal=style==='sandal'
     const boot=['boot','highboot'].includes(style)
     const sole=sporty || sandal ? '#f0eee7' : tone(c,.36)
-    const shoeW=6.9+extra*.23
+    const shoeW=5.96
     const at=(z)=>x+s*z*.105
     const foot=(rows) => loft(c,rows.map(([y,w,d,z,a]) => [y,w,d,at(z),z,a]),{round:.78})
+    mesh.material(0)
     loft(sole,[[.25,shoeW-.6,12.2,at(5),5,.63],[.76,shoeW+.27,13.2,at(5),5,.88],
       [sporty ? 3.49 : 2.45,shoeW+.31,13.3,at(5),5],[sporty ? 4.12 : 2.7,shoeW-.12,12.9,at(5),5]],{round:.78})
+    mesh.material(sporty?1:4)
     foot([[2.05,shoeW,13,5,.88],[4.3,shoeW,12.9,5],[6.3,shoeW-.35,12.4,4.7],
       [7.6,shoeW-.68,10.05,2.7],[10.6,5.9,7.85,.85,.85],[12.25,5.7,6.6,.15,.65]])
     if (boot) {
       const high=style==='highboot' ? 39 : 18
       foot([[8,6.12,8.5,1],[13,6.61,7.48,0,.92],[high-1,7.48,8.02,0],[high,7.44,8.01,0,.76]])
     }
+    mesh.material(0)
     if (sporty || boot) {
-      for (let k=0;k<3;k++) {
+      for (let k=0;k<4;k++) {
         const y=8.04+k*1.11, z=12.9-k*1.78
         strand(sporty?white:tone(c,.4),[[at(z)-2.9,y-.89,z-.15],[at(z),y,z],[at(z)+2.9,y-.89,z-.15]],.34,4,5)
       }
-      strand(tone(c,.58),[[at(-1)+s*6.66,6,-1],[at(2)+s*6.71,7.4,2],
-        [at(7)+s*6.66,5.66,7]],.47,6)
+      strand(tone(c,.58),[[at(-1)+s*5.94,6,-1],[at(2)+s*6.01,7.4,2],
+        [at(7)+s*5.94,5.66,7]],.47,6)
     }
     if (sandal) for (const z of [8,13]) oval(tone(c,.62),at(z),z>9?6.85:8.45,z,6.48,.93,1.66)
   }
 
   for (const s of [-1,1]) {
-    const x=10.4*hips+1.55, high=shoes.style==='highboot'
-    const thigh=9.55*hips+extra*.48, leg=lower==='jogger' ? 5.94 : 7.87+extra*.55
-    const short=lower==='shorts', cutoff=skirt?72:short?57:high?36:lower==='jogger'?12:8.25
+    const x=legSplay,high=shoes.style==='highboot'
+    const thigh=9.38*hips+amount*.53,leg=lower==='jogger'?5.53:7.02+amount
+    const short=lower==='shorts',cutoff=skirt?72:short?57-trouserFit*4:high?36:shoes.style==='boot'?16.9:lower==='jogger'?12:11-trouserFit
     const c=bottom.color
     footwear(s,s*x)
     if (short||skirt) {
-      const bareLeg=[[9,4.55,5.1,s*x],[17,4.86,5.28,s*x],[28,6.69,6.8,s*(x-.4),-1],
-        [36,6.87,7.53,s*(x-.91),-1],[46,6.37,7.72,s*(x-1.11),.4],[54,7.51,8.1,s*(x-1.38)],
-        [62,8.16*hips,8.5,s*(x-1.8)],[82,9.12*hips,9.76,s*8*hips]]
-      loft(skin,D(high ? [[37,5.61,5.76,s*x],...bareLeg.slice(4)] : bareLeg))
-      if (shoes.style!=='sandal' && shoes.style!=='highboot') loft(white,[[10,5.21,6.1,s*x],
-        [17,5.58,6.34,s*x],[18,5.62,6.35,s*x,.9]])
+      mesh.material(5)
+      const calf=[[9,3.98,4.52,s*x],[18,4.24,4.57,s*x],[27,5.67,6.37,s*(x-.57),-1],
+        [35,6.28,7.14,s*(x-.9),-1.42],[42,5.63,6.41,s*(x-1.31),-.28],
+        [47,5.76,6.7,s*(x-1.5),.72],[51,6.20,7.37,s*(x-1.55),.64],
+        [63,7.86*hips,8.5,s*(x-1.87)],[80,9*hips,9.81,s*8*hips]]
+      loft(skin,D(high?[[37,5.5,5.61,s*x],...calf.slice(4)]:calf),{n:26})
+      if(shoes.style!=='sandal'&&!high) loft(white,[[10,4.94,5.59,s*x],[16,5.09,5.8,s*x],
+        [16.8,5.17,5.82,s*x,0,.81]],{kind:3})
     }
-    if (skirt) continue
-    const end=short ? thigh+1 : high ? 6.65 : leg
-    const center=short ? x-1.45 : x
-    const z=short ? 10.91 : high ? 7.3 : leg+1.2
-    const sections=[[cutoff,end,z,s*center,0,.84],[cutoff+.95,end+.1,z+.13,s*center],
-      [cutoff+1.44,end-.15,z-.1,s*center,0,.87]]
-    if (!short) {
-      if (!high) sections.push([cutoff+4,leg+.6,leg+1.55,s*x,.32],[cutoff+6.6,leg+.16,leg+1.22,s*x],
-        [30,leg+.7,leg+1.16,s*(x-.5),-.7])
-      sections.push([45,8.18+extra*.42,9.33,s*(x-1.35),.66],[48,7.93+extra*.42,9.11,s*(x-1.38),.43,.93])
+    if(skirt) continue
+    const end=short?thigh+.81:high?6.29:shoes.style==='boot'?Math.min(leg,6.52):leg
+    const center=short?x-1.45:x
+    const z=short?10.3:high?6.9:shoes.style==='boot'?Math.min(leg+.92,7.3/depth):leg+.92
+    const sections=[[cutoff,end,z,s*center,0,.82],[cutoff+.89,end+.12,z+.14,s*center],
+      [cutoff+1.28,end-.14,z-.06,s*center,0,.85]]
+    if(!short) {
+      if(!high) sections.push([cutoff+4,leg+.8,leg+1.55,s*x,.32],[cutoff+7,leg+.31,leg+.83,s*x],
+        [30,leg+.64,leg+1.28,s*(x-.55),-1.15])
+      sections.push([44,7.14+amount*.78,8.07+amount*.72,s*(x-1.47),.51],
+        [48,7.18+amount*.73,8.19+amount*.68,s*(x-1.53),.61,.91])
     }
-    sections.push([62,thigh+.05,10.41,s*(x-1.86)],[76,thigh+.52,11.31,s*9.63*hips],
-      [83,thigh+.94,11.97,s*8.96*hips,-.45,.94],[90,thigh+1.5,12.17,s*7.65*hips,-.3,.8],
-      [98,10.54*hips,11.65,s*6.47*hips,0,.8])
-    loft(c,D(sections),{fabric:.13,n:20})
-    if (lower==='jeans') {
-      const stitch=tone(c,1.58)
-      strand(stitch,[[s*9.52*hips,91,11.6*depth],[s*14.21*hips,85,10.12*depth],
-        [s*18.1*hips,83,6.2*depth]],.21,8)
-      strand(stitch,[[s*5.91*hips,88,-12*depth],[s*6.86*hips,79,-11.4*depth],
-        [s*10.4*hips,77,-11.45*depth],[s*14.7*hips,79,-10*depth],[s*15.3*hips,88,-9.6*depth]],.19,12)
-    }
-    const seam = sections.map(([y,w,,cx,cz]) => [cx+s*w,y,cz||0])
-    strand(tone(c,.69),seam,.145,12,5)
+    sections.push([64,thigh+.09,10.06+amount*.6,s*9.87*hips],[76,thigh+.27,10.88+amount*.55,s*9.41*hips],
+      [81,thigh+.35,11.81,s*9.45*hips,-.41,.94],[84,(hip+.96)/2,12.25,s*9.12*hips,-.42],
+      [87,(hip+.97)/2,12.31,s*9*hips,-.24],[93,hip/2,12.07,s*8*hips],[98,(waist+.42)/2,11.29,s*waist/2])
+    mesh.material(fabricKind(bottom))
+    const taper=lower==='pants' ? .56:1
+    loft(c,D(sections),{fabric:.15*taper,n:32,joinLeg:s,bend:(y,a,sn,co)=>{
+      const ripple=(h,w,rate,bias)=>Math.sin((y-h)*rate+sn*bias*s)*gaussFit((y-h)/w)
+      const knee=ripple(46,6,1.08,-3.3)*(.37-.21*co)
+      const foot=ripple(16,6,1.17,2.4)*.33
+      const lap=ripple(76,6,.86,3.38)*.36
+      const inner=gaussFit((y-77)/10)*Math.max(0,-sn*s)
+      const seam=sn*s>0?gaussFit(co*13):0
+      const crease=lower==='pants'?gaussFit(sn*11)*.4:0
+      return [(knee+foot+lap)*taper+crease-.11*seam,.16*sn,1-.34*inner-.26*seam]
+    }})
   }
-  if (skirt) {
-    const bottomY=dress?50:58, c=dress ? shirt : bottom.color
-    loft(c,D([[bottomY,hip+5.73,15.8,0,0,.8],[bottomY+.95,hip+5.8,15.9],
-      [bottomY+1.3,hip+5.45,15.6,0,0,.9],[75,hip+2.55,14.4],[86,hip+1.24,13.44],
-      [94,waist+.3,12.4],[100,waist-.3,11.64,0,0,.7]]),{fabric:.53,n:44})
+  if(skirt) {
+    const bottomY=dress?48:57,c=dress?top.color:bottom.color
+    const spread=6.2+amount*1.7
+    mesh.material(fabricKind(dress?top:bottom))
+    loft(c,D([[bottomY,hip+spread,16.9],[bottomY+1,hip+spread,17.1],[bottomY+1.4,hip+spread-.2,16.82,0,0,.91],
+      [73,hip+2.55,14.4],[86,pelvis,13.12],[94,waist+1.39,11.9],[100,waist+.62,11.1,0,0,.7]]),
+      {n:60,fabric:.79,bend:(y,a,sn,co,t,v)=>[1.13*Math.cos(12*a+.046*y)*(1-v),.45*Math.sin(6*a)]})
   } else {
-    loft(bottom.color,D([[77,2,1.66,0,-1,.71],[80,7.32,6.62,0,-1,.88],
-      [84,12.61*hips,9.37,0,-.66],[90,hip-.32,11.15,0,-.55],[98,waist,12]]),{n:26})
+    const c=bottom.color
+    mesh.material(fabricKind(bottom))
+    strand(tone(c,.56),[[0,81,11.41*depth],[0,85,11.99*depth],[0,91,12.22*depth],
+      [0,95,11.92*depth]],.19,13,6,0)
+    for(const s of [-1,1]) {
+      const stitch=tone(c,lower==='jeans'?1.83:1.26)
+      strand(stitch,[[s*9.52*hips,93,11.19*depth],[s*14.21*hips,88,9.74*depth],
+        [s*17.9*hips,84,6.13*depth]],.14,10,5,0)
+      if(lower==='jeans')strand(stitch,[[s*5.91*hips,88,-12*depth],[s*6.86*hips,79,-11.61*depth],
+        [s*10.4*hips,77,-11.45*depth],[s*14.7*hips,79,-10*depth],[s*15.3*hips,88,-9.6*depth]],.13,13,5,0)
+    }
   }
 
-  // Neck and torso
-  loft(skin,D([[137,7.42,7.15],[145,6.05,6.43,0,0,.78],[149,5.98,6.38,0,0,.65],[155,7.4,7.6,0,0,.6]]))
+  mesh.material(5)
+  loft(skin,[[141,8.06,7.4],[148,6.52,6.45,0,-.72,.8],[152,5.47,5.76,0,-1.03,.86],
+    [156,5.22,5.51,0,-1.19,.57],[160,5.61,5.57,0,-1.16,.5],[163,5.32,5.16,0,-1.03,.44]],{n:30})
+
+  const hem=dress?94:91-fit*4
+  const shoulderSpan=(tank?15.7:19.2)*shoulder+.68*volume
+  const hemWidth=Math.max(pelvis+.62,waist+1.26)+Math.max(0,volume*.87)
+  const shirtWidth=chest+1.24+volume
+  const drapeWaist=waist+1.94+volume
+  const layerRows=[
+    [hem,hemWidth,14.18+Math.max(0,volume*.43),0,0,.81],
+    [hem+1.31,hemWidth+.11,14.36+Math.max(0,volume*.43)],
+    [hem+2.35,hemWidth-.08,14.07+Math.max(0,volume*.43)],
+    [104,Math.max(drapeWaist,waist+1.22),12.71+volume*.51],
+    [113,drapeWaist+.42,12.33+volume*.59],
+    [125,shirtWidth,13.07+volume*.48],
+    [134,shirtWidth+.26,12.81+volume*.47],
+    [140,shoulderSpan+.54,11.86+volume*.29],
+    [144,shoulderSpan-.52,10.15+volume*.27],
+    [147,13.05,8.29,0,0,.88],
+    [149,7.44,6.99,0,0,.71],
+  ]
+  const gapFor=(y,formal,opening)=>{
+    if(!opening)return .025
+    return formal ? .19+.29*gaussFit((y-135)/12):.39+.054*Math.sin((y-91)/12)
+  }
+  const clothBend=(y,a,sn,co,t,v)=>{
+    const tuck=.53*Math.sin(.82*t+4.62*sn+1.22*co)*gaussFit((t-8-4*sn)/9)
+    const arm=.46*Math.sin(.66*y-3.1*Math.abs(sn)+3*co)*gaussFit((y-131)/7)*Math.abs(sn)
+    const diagonal=.29*Math.sin(.51*y-6.1*sn)*gaussFit((y-114)/14)
+    const shadow=1-.23*gaussFit((y-135)/10)*sn**6-.32*gaussFit((y-148)/4)
+    return [(tuck+arm+diagonal)*(1+fit*.22),-.35*Math.cos(2*a)*(1-v),shadow]
+  }
+  mesh.material(fabricKind(top))
+  const shirt=top.color
+  loft(shirt,D(layerRows),{n:48,print,fabric:.37+fit*.11,bend:clothBend})
   const knit=['jumper','knit','cardigan'].includes(upper)
   const collar=['shirt','polo','blouse'].includes(upper)
-  const hood=upper==='hoodie' || jacket==='windbreaker'
-  const sleeves=outer || !['tee','tank','polo','dress','blouse'].includes(upper)
-  const tank=upper==='tank' && !outer
-  const hemWidth=dress?waist+.7:Math.max(hip+.9,waist+1.25)
-  const shoulders=tank ? chest-2.25 : chest+1.16
-  const depthHem=dress?12.96:14.19
-  loft(shirt,D([[hem,hemWidth,depthHem,0,0,.88],[hem+1.13,hemWidth+.07,depthHem+.07],
-    [hem+3.1,hemWidth+.01,depthHem-.13],[104,waist+.35,12.24],[113,waist+.4,12.28],
-    [126,chest+.18,13.34],[133,chest,12.87],[138,shoulders,11.92],[141,shoulders-1.53,10.64],
-    [144,12.6,8.47,0,0,.92],[145.4,7.34,7.28,0,0,.72]]),
-    {n:print?41:28,fabric:.23,print})
-  loft(tone(shirt,.89),D([[144.17,9.96,9.44,0,0,.8],[145.46,8.5,8.17],
-    [knit ? 148.2:146.2,7.81,7.64],[knit ? 148.59:146.53,6.45,6.94,0,0,.79]]))
-  if (knit || upper==='sweat' || upper==='hoodie') {
-    loft(tone(shirt,.85),D([[hem-.21,hemWidth+.37,depthHem+.43],[hem+3.72,hemWidth+.51,depthHem+.58]]))
+  loft(tone(shirt,.83),D([[147.19,10.7,8.52,0,0,.76],[148.61,8.22,7.58],
+    [knit?151.43:149.61,7.18,7.06],[knit?151.71:150,6.16,6.02,0,0,.73]]),{n:32})
+  if(knit||upper==='sweat'||upper==='hoodie'){
+    loft(tone(shirt,.79),D([[hem-.36,hemWidth+.69,layerRows[0][2]+.79],
+      [hem+3.68,hemWidth+.4,layerRows[0][2]+.52]]),{kind:3,n:36})
   }
-  if ((collar || upper==='cardigan') && !scarf) {
-    const mid=upper==='polo'?129:hem+2
-    for (let y=mid;y<141;y+=7) {
-      const z= y<104 ? 13.65 : y<120 ? 12.5 : y<136 ? 13.31 : 12.24
-      oval(tone(shirt,.52),0,y,z*depth,.56,.58,.72)
+  if(collar||upper==='cardigan') {
+    const midY=upper==='polo'?133:hem+1.5
+    const front=layerRows.filter(r=>r[0]>=midY-1).map(([y,,d])=>[0,y,(d+.16)*depth])
+    strand(tone(shirt,.89),front,.54,24,7)
+    for(let y=midY+2;y<145;y+=7.16) {
+      const i=layerRows.findIndex(r=>r[0]>=y)
+      const [a,,d]=layerRows[i-1],[b,,e]=layerRows[i]
+      oval(tone(shirt,.46),0,y,(d+(e-d)*(y-a)/(b-a)+.43)*depth,.49,.49,.41,0,10,7)
     }
-    if (!outer) for (const s of [-1,1]) loft(tone(shirt,1.12),D([[137,.25,.26,6*s,12.79],
-      [141,3.98,1.51,s*5.2,11.4],[145,4.64,2.31,s*5.38,8.62],[146.82,3,1.69,s*5.34,7]]))
+    for(const s of [-1,1]) loft(tone(shirt,1.08),D([[139.71,.12,.19,s*6.49,12.87],
+      [144,3.54,.99,s*5.61,10.83],[148,4.44,1.68,s*5.35,8.19],[150.17,2.38,1.54,s*5.07,6.25]]),{n:14})
   }
-  if (hood) {
-    const c=jacket==='windbreaker'?outer.color:shirt
-    oval(c,0,140,-9*depth,15.9,9.8,8.65,0,20)
-    for (const s of [-1,1]) {
-      oval(c,s*9.51,144.06,2.4,6.77,4.04,9.52,s*.26,16)
-      if (!outer) strand(white,[[s*6.32,143,10.4*depth],[s*5.1,137,12.53*depth],
-        [s*4.05,130,13.63*depth],[s*4.71,124+s,13.59*depth]],.32,10)
-    }
+  if(upper==='hoodie'&&!print&&!coats.length){
+    const shift=Math.max(0,volume*.35)
+    loft(tone(shirt,.94),D([[hem+5,12.8,2.88,0,12.3+shift],[hem+6,13,3.04,0,12.31+shift],
+      [hem+11,12.37,2.87,0,12.05+shift],[hem+18,7.52,2.34,0,11.65+shift]]),{n:25,round:.42})
+    for(const s of [-1,1])strand(tone(shirt,.64),[[s*7.51,hem+17,13*depth],[s*9.7,hem+12,14*depth],
+      [s*12.32,hem+9,13*depth]],.38,6)
   }
 
-  if (upper==='hoodie' && !outer && !print) {
-    const shadow=tone(shirt,.86)
-    loft(shadow,D([[95,12.41,2.71,0,11.71],[96,12.55,3.01,0,11.68],
-      [101,12.48,2.72,0,11.51],[108,7.69,1.96,0,11.42],[109,7.71,1.88,0,11.22]]))
-    for (const s of [-1,1]) strand(tone(shirt,.65),[[s*7.51,108,11.81*depth],[s*9.7,104,11.92*depth],
-      [s*12.32,101,11.88*depth]],.39,5)
-  }
-
-  // Open outer layers leave the front panel of the shirt visible.
-  if (outer) {
-    const c=outer.color, bottomY=jacket==='coat'?63:hem-2
-    const width=Math.max(hip,chest)+3+(padded?1.2:0)
-    const gap=(y)=>formal ? (y>139 ? .22 : y>123 ? .43 : .22) : .46
-    const rows=[[bottomY,width+1,16.3,0,0,.76],[bottomY+1,width+1.24,16.61]]
-    if (jacket==='coat') rows.push([88,width+.46,16.21])
-    if (padded) {
-      for (let y=bottomY+3;y<132;y+=8) {
-        rows.push([y,width-.42,15.52,0,0,.8],[y+2,width+.51,16.54],
-          [y+5,width+.62,16.64],[y+7.5,width-.32,15.57])
+  // Every shell follows the preceding envelope, including its ease and hem.
+  // Covered sleeves are omitted. Wide fits can never shrink a subsequent shell.
+  let extraWidth=0,extraDepth=0,previousHem=hem
+  const outerShapes=[]
+  for(const layer of coats){
+    const kind=layer.style,c=layer.color,puff=kind==='down'
+    const formal=['blazer','coat','cardigan'].includes(kind)
+    const cut=garmentCut(layer,person)
+    const shellY=kind==='coat'?63:Math.min(previousHem-2,kind==='blazer'?84:89)-cut*2
+    extraWidth+=(puff?3.7:1.88)+(cut>0?cut*1.72:cut*.52)
+    extraDepth+=(puff?3.52:1.83)+(cut>0?cut*1.37:cut*.24)
+    const pullover=['hoodie','sweat','knit','jumper'].includes(kind)
+    const opening=!pullover&&(person.fastening!==1 || layer!==coats.at(-1))
+    const gap=y=>Math.min(.94,gapFor(y,formal,opening)+(extraWidth>3.75&&opening ? .12:0))
+    const shell=[]
+    const reach=hemWidth+extraWidth+(kind==='coat'?1.3:0)
+    const hemD=layerRows[0][2]+extraDepth+(kind==='coat'?1:0)
+    shell.push([shellY,reach,hemD,0,0,.71],[shellY+1.14,reach+.07,hemD+.12])
+    if(kind==='coat') shell.push([79,reach-.55,hemD-.43])
+    for(const [y,w,d] of layerRows){
+      if(y<=shell.at(-1)[0]+.37)continue
+      const k=y>144 ? .92:1
+      shell.push([y,w+extraWidth*k,d+extraDepth*k])
+    }
+    const ridge=(y)=>puff?Math.sin((y-shellY)*.76)*.85:0
+    const crease=(y,a,sn,co,t,v)=>{
+      const [warp,dy,shade]=clothBend(y,a,sn,co,t,v)
+      const ribs=ridge(y)
+      return [warp*.47+ribs,dy*.4,shade*(1+.21*ribs)]
+    }
+    mesh.material(fabricKind(layer))
+    loft(c,D(shell),{gap:pullover?0:gap,n:52,fabric:puff ? .12:.17,bend:crease})
+    if(kind==='jacket'||pullover) {
+      const band=[shellY-.18,shellY+1,shellY+3.89].map((y,i)=>
+        [y,reach+(i?.74:.38),hemD+(i?.85:.41),0,0,i?.92:.72])
+      loft(tone(c,.73),D(band),{n:48,gap:pullover?0:gap,kind:3})
+      if(!pullover)loft(tone(c,.76),D([[146.62,13.7+extraWidth,8.75+extraDepth],[149.5,10.23,9.14],
+        [151.16,8.58,8.47],[151.32,7.81,7.66,0,0,.7]]),{gap:y=>gap(y)+.008*(151-y),n:41,kind:3})
+    }
+    // Hem thickness and piping, pocket welts, lapels and fasteners.
+    for(const s of [-1,1]) {
+      if(pullover)break
+      const rim=shell.map(([y,w,d])=>[s*(w+ridge(y))*Math.sin(gap(y)),y,(d+ridge(y))*Math.cos(gap(y))*depth])
+      strand(tone(c,.57),rim,puff ? .69:.39,34,6)
+      const zip=rim.map(([x,y,z])=>[x+s*.43,y,z+.18])
+      strand(tone(c,1.25),zip,.14,34,5)
+      const at=(y,u,offset=0)=>{
+        const i=shell.findIndex(r=>r[0]>=y)
+        const [a,w,d]=shell[Math.max(0,i-1)], [b,x,z]=shell[Math.max(0,i)]
+        const f=(y-a)/((b-a)||1)
+        return [s*(w+(x-w)*f+ridge(y))*Math.sin(u),y,((d+(z-d)*f+ridge(y))*Math.cos(u)+offset)*depth]
       }
-    } else rows.push([107,width-.94,14.55],[123,width-.16,15.34],[132,width,15.47])
-    rows.push([140,width-.44,13.55],[143,width-3,12.58],[146,11,10.6,0,0,.88])
-    loft(c,D(rows),{n:32,gap,fabric:.12})
-    for (const s of [-1,1]) {
-      const edge=rows.map(([y,w,d])=>[s*w*Math.sin(gap(y)),y,d*Math.cos(gap(y))*depth])
-      strand(tone(c,.57),edge,.39,20)
-      if (formal) {
-        strand(tone(c,1.37),[[s*6,117,14.61*depth,.1],[s*10.51,133,14.35*depth,1.37],
-          [s*10.57,141,11.98*depth,1.28],[s*7.88,145,8.48*depth,.46]],2.2,12)
-        for (const y of [103,112]) oval(tone(c,.49),s*7.3,y,14.75*depth,.91,.91,.69)
-      } else strand(tone(c,.61),[[s*(width-5),106,11.44*depth],[s*(width-8),99,13.56*depth]],.48,4)
+      if(formal){
+        const path=[114,123,136,140.6,142,146,148].map((y,i)=>{
+          const w=[.13,.63,1.26,.98,.44,.74,.38][i]
+          return [...at(y,gap(y)+.107*w,.49),w]
+        })
+        strand(tone(c,1.18),path,1.91,23,9)
+        for(const y of [102,111,120]) oval(tone(c,.40),...at(y,gap(y)+.12,.62),.65,.67,.61,0,11,7)
+      }
+      const pocket=kind==='coat'?94:103
+      const edge=[at(pocket+5,1.06,.4),at(pocket+.9,.87,.51),at(pocket-2,.67,.48)]
+      strand(tone(c,.5),edge,.51,9)
+      strand(tone(c,1.17),edge.map(([x,y,z])=>[x,y-.6,z+.21]),.29,8)
+    }
+    if(!opening&&!pullover) {
+      const closure=shell.map(([y,,d])=>[0,y,depth*(d+ridge(y)+.15)])
+      strand(tone(c,.74),closure,1.06,36,9)
+    }
+    outerShapes.push({shellY,opening,width:extraWidth,depth:extraDepth})
+    previousHem=shellY
+  }
+  if(hood){
+    const c=jacket==='windbreaker'?outer.color:mid?.style==='hoodie'?mid.color:shirt
+    mesh.material(fabricKind(mid||top))
+    oval(c,0,143,-(9+extraDepth)*depth,15.46,10.27,8.43,0,22)
+    for(const s of [-1,1]){
+      oval(c,s*9.41,147.88,2.5,6.26,4.14,9.98,s*.29,17)
+      if(!outer)strand(white,[[s*6.3,146.8,11.7*depth],[s*5.1,140,12.71*depth],
+        [s*4.05,133,13.95*depth],[s*4.73,127+s,13.48*depth]],.23,11,6)
     }
   }
 
-  for (const s of [-1,1]) {
-    const shoulderX=chest+.37, reach=Math.max(hip+8.1,chest+6.84)+(outer?2.16:0)
-    const ax=(y) => s*(reach-(reach-shoulderX)*Math.max(0,(y-88)/48))
-    const z=(y) => y>111 ? -.81 : (111-y)*.194-.81
+  const sleeveFit=garmentCut(sleeveRow,person)
+  const arm=person.arms/100
+  for(const s of [-1,1]){
+    const shoulderX=18.41*shoulder+volume*.46+extraWidth*.46
+    const reach=Math.max(pelvis+6.6,shirtWidth+5.25,shoulderX+6.59)+extraWidth*.88
+    const ax=y=>s*(reach-(reach-shoulderX)*Math.max(0,Math.min(1,(y-88)/51)))
+    const az=y=>y>113?-1.49+(y-113)*.046:-1.49+(113-y)*.205
     const x=s*reach
-    const hand=[[73.21,1.66,2.21,x,5.41,.84],[74.37,2.59,3.43,x,5.31],
-      [78.54,3.24,4.37,x,5.02],[82.4,3.45,4.06,x,4.81],[85.51,3.4,3.65,x,4]]
-    if (sleeves) hand.push([88,3.49,3.81,x,3.58,.81])
-    else {
-      const arm=[[93,3.89,4.12],[104,4.71,4.91],[111,4.61,4.82],
-        [121,5.46,5.68],[133,5.9,6.38],[137,4.84,5.54],[140,2.1,3.24]]
-      hand.push(...arm.map(([y,r,d])=>[y,r,d,ax(y),z(y),y>122 && !tank ? .8 : 1]))
+    mesh.material(5)
+    const hand=[[80.1,1.64,3.54,x,5.3,.81],[82.27,2.1,4.13,x,5.1],
+      [85.21,2.51,4.16,x,4.74],[87.82,2.35,3.31,x,4.26],[90.18,2.51,3.42,x,3.55,.94]]
+    if(!sleeves)hand.push(...[[95,3.06,3.72],[104,4.37,4.53],[111,4.08,4.42],
+      [120,4.77,5.25],[132,5.29,5.66],[139,5.37,5.94],[142,3.72,4.13],[143.81,1.91,2.51]]
+      .map(([y,r,d])=>[y,r*arm,d*arm,ax(y),az(y),y>122&&!tank ? .78:1]))
+    else hand.push([93,3.03,3.86,x,2.84,.74])
+    loft(skin,hand,{n:18})
+    for(let i=0;i<4;i++){
+      const len=[6.57,7.36,6.91,5.39][i],z=8.08-i*1.78
+      strand(skin,[[x,82.04,z,1.26],[x+s*.21,80.1-len*.41,z+.36,1.01],
+        [x-s*.31,80.1-len*.75,z+.48,.91],[x-s*1.16,80.1-len,z+.69,.55]],1.03,8,7)
+      oval(skin,x-s*1.04,80.14-len,z+.65,.71,.73,.75,0,8)
     }
-    loft(skin,hand,{n:16})
-    const cuff=sleeves ? 86 : 119-fit*2
-    if (!tank) {
-      const c=outer?.color || shirt, add=padded?2.18:outer?1.31:0
-      const w=(sleeves ? 5.31 : 7.59)+add+extra*.41
-      const rows=[[cuff,w,w+.62],[cuff+1,w+.14,w+.74],[cuff+3.45,w+.09,w+.61]]
-      if (sleeves) rows.push([91,w+.84,w+1.28],[102,6.78+add,7.36+add],
-        [109,6.51+add,7+add],[112,6.83+add,7.51+add])
-      rows.push([125,7.46+add+extra*.34,8.25+add],[133,7.69+add,8.52+add],
-        [137,7.2+add,8.17+add],[140,5.85+add,7.01+add],[142+add,3.36,4.67],[142.6+add,1.12,2.13])
-      loft(c,rows.map(([y,r,d])=>[y,r,d*depth,ax(y),z(y),y===cuff?.75:1]),{n:18,fabric:.09})
-      loft(tone(c,.84),[[cuff-.23,w+.34,(w+.91)*depth,ax(cuff),z(cuff)],
-        [cuff+(sleeves?3:1.04),w+.51,(w+1.18)*depth,ax(cuff+1),z(cuff+1)]],{n:18})
-    }
-    oval(skin,x-1.42*s,80.14,8.08,1.79,3.49,1.61,s*-.34)
+    strand(skin,[[x-s*1.45,86.51,6.67,1.37],[x-s*2.39,83.17,8.48,1.12],
+      [x-s*2.44,79.48,10.17,.73]],1.37,9,7)
+    if(tank)continue
+    const cuff=sleeves?88-1.6*sleeveFit:121-sleeveFit*4
+    const c=sleeveRow.color
+    const add=(padded?1.87:coats.length ? .75:0)+coats.length*.33
+    const topW=6.85*arm+add+Math.max(volume*.54,sleeveFit*.98)
+    const w=(sleeves?4.25:6.42)*arm+add*.78+sleeveFit*.88
+    const rows=[[cuff,w,w+.56],[cuff+1,w+.16,w+.62],[cuff+2.86,w+.08,w+.59]]
+    if(sleeves)rows.push([cuff+5.66,w+1.31,w+1.92],[104,topW-.56,topW+.07],
+      [111,topW-.83,topW-.27],[113,topW-.66,topW-.07])
+    rows.push([130,topW,topW+.72],[137,topW+.13,topW+1],
+      [141,topW-.38,topW+.51],[143.45,topW-1.89,topW-1.25],[144.72+add*.41,2.78,3.62],
+      [145+add*.41,.6,1.5])
+    const material=fabricKind(sleeveRow)
+    mesh.material(material)
+    loft(c,rows.map(([y,r,d])=>[y,r,d*(.63+.37*depth),ax(y),az(y),y===cuff ? .8:1]),{
+      n:32,fabric:.15,bend:(y,a,sn,co,t)=>{
+        const elbow=gaussFit((y-112)/8.65)*Math.sin(y*1.31+sn*s*2.84)*(.45+.12*co)
+        const ripple=padded ? .47*Math.sin(t*.71+.31*sn):0
+        return [elbow+ripple,.33*sn*s,1-.34*Math.max(0,-sn*s)*gaussFit((y-123)/21)+.16*ripple]
+      }})
+    const end=cuff+(sleeves?3.7:1.04)
+    loft(tone(c,.85),[[cuff-.23,w+.53,(w+1.19)*(.63+.37*depth),ax(cuff),az(cuff)],
+      [end,w+.69,(w+1.34)*(.63+.37*depth),ax(end),az(end)]],{n:25,kind:material===2?2:3})
   }
-
   if (scarf) {
+    mesh.material(3)
     const c=scarf.color
-    loft(c,D([[139.4,9.21,10.48,0,2,.75],[142.4,13.93,12.03,0,2],
-      [145.14,13.1,11.81,0,1.77,.82],[148.61,11.9,10.84,0,1.5]]))
-    loft(c,D([[114.63,3.53,1.06,5.87,15.8],[127,3.98,1.36,6.19,16.91],[142,3.8,1.9,5,14.61]]))
+    loft(c,D([[142.4,9.21,10.48,0,2,.75],[145.4,13.93,12.03,0,2],
+      [148.14,13.1,11.81,0,1.77,.82],[151.61,11.9,10.84,0,1.5]]))
+    loft(c,D([[114.63,3.53,1.06,5.87,15.8+extraDepth],[127,3.98,1.36,6.19,16.91+extraDepth],[142,3.8,1.9,5,14.61+extraDepth]]))
   }
   if (bag) {
-    const c=bag.color, x=hip-3.1, d=(outer?15.57:12.58)*depth
+    mesh.material(4)
+    const c=bag.color, x=hip-3.1, d=(14.87+extraDepth)*depth
     strand(tone(c,.64),[[-16,144,-5],[-16,144.1,5],[-10,135,d],[0,123,d+1.91],[4,119,d+1.62],[x,102,d-.53]],1.15,15)
     strand(tone(c,.64),[[-16,144,-5],[-12,140,-d*.86],[-3,126,-d*1.14],[7,111,-d*1.07],[x,98,-d*.68],[x,101,d]],1.15,17)
     loft(c,[[86,7,2.1,x,d],[87,9.8,3.9,x,d],[101,10.2,3.91,x,d],[103,9.12,3.44,x,d]],{round:.39})
@@ -213,5 +350,5 @@ export function makeFigure(T, person, clothes, print) {
     oval('#e3bb79',x,95,d+4.62,1.42,1.47,.5)
   }
   makePortrait(mesh,person,head)
-  return mesh.geometry()
+  return {...mesh.geometry(),outerShapes}
 }

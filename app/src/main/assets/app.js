@@ -1098,7 +1098,8 @@ function settings() {
    <p id="offlineStatus" role="status"></p>
    <button id="checkUpdate" type="button" class="secondary full">${icon('refresh-cw',18)}Проверить обновления</button>
  </div>
- <p>Шкаф · 3.5 · Manrope, Lucide, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>
+ <p>Шкаф · 3.6 · Manrope, Lucide, OGL, Three.js, MobileNetV3, U²-Net и ONNX Runtime</p>
+ <p>3D-примерка · OGL, сетка лица MediaPipe (Apache 2.0), материалы Poly Haven (CC0).</p>
  <p>База сочетаний — Fashionpedia Consortium, разметка 2020, CC BY 4.0. Отбор и группировка по типу и крою. Фотографии теста — Burst by Shopify.</p>
  <p>FashionCLIP · Patrick John Chia, MIT. FitCheck OutfitTransformer · Erenalp Tunay, CC BY-NC 4.0. Для некоммерческого использования.</p>`,
   )
