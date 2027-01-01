@@ -32,11 +32,12 @@ export function figureMesh(person,level=1) {
     const colour=fabricRGB(c)
     const shade=Math.sqrt(Math.max(.01,light))
     // Deform the assembled outfit together, including seams and accessories.
-    const shoulders=satFit((y-112)/27)*satFit((160-y)/10)
+    const shoulders=satFit((y-109)/29)*satFit((160-y)/11)
+    const trapezius=shoulders*satFit((y-125)/19)*satFit((24-Math.abs(x))/15)
     const relaxed=person.pose!==1
     const hip=relaxed?satFit((y-14)/73)*satFit((144-y)/49):0
     const tilt=relaxed?x*(.038*shoulders-.031*hip):0
-    pos.push(x+2.32*hip-(relaxed?.36*shoulders:0),projectY(y)+2.36*shoulders+tilt,
+    pos.push(x+2.32*hip-(relaxed?.36*shoulders:0),projectY(y)+2.61*shoulders+1.52*trapezius+tilt,
       z+(relaxed?.118*x*hip+.83*satFit((y-140)/22):0))
     rgb.push(colour[0]*shade,colour[1]*shade,colour[2]*shade,kind)
     tex.push(u,v,p,q)

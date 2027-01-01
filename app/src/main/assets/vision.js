@@ -112,6 +112,30 @@ function fitBatch(looks, vectors, table) {
   return { count, categories, mask, features }
 }
 
+// FitCheck receives the garments in order. Keep just the previous batch's
+// numbers, never photos or an idle WASM runtime. A restored wardrobe may
+// reuse an id, so compare every model input, including the actual embedding.
+let lastFit={vectors:new Map(),scores:new Map()}
+export function clearFitScores(){lastFit={vectors:new Map(),scores:new Map()}}
+export function fitKey(items){
+  return JSON.stringify(items.map(i=>[i.id,i.style,colorName(i.color)]))
+}
+export function reuseFit(sets,vectors,previous){
+  const identical=new Set()
+  for(const [id,v] of vectors){
+    const old=previous.vectors.get(id)
+    if(old?.length===v.length&&v.every((x,j)=>x===old[j]))identical.add(id)
+  }
+  const scores=new Map(),missing=[]
+  for(const set of sets){
+    if(set.length<2||!set.every(i=>vectors.has(i.id)))continue
+    const saved=set.every(i=>identical.has(i.id))?previous.scores.get(fitKey(set)):undefined
+    if(saved!==undefined)scores.set(set,saved)
+    else missing.push(set)
+  }
+  return {scores,missing}
+}
+
 // Only sets with all photos are scored by FitCheck. Missing scores use rules.
 // Reference search can use a text vector for a garment without a photograph.
 export async function analyzeLooks(sets, reference, tag, signal, progress) {
@@ -124,15 +148,18 @@ export async function analyzeLooks(sets, reference, tag, signal, progress) {
   const vectors = new Map()
   const pending = []
   const table = await captionTable()
-  for (const i of photos) {
-    const saved = await savedVector(i.id)
-    if (saved) vectors.set(i.id,saved)
+  const saved=await Promise.all(photos.map(i=>savedVector(i.id)))
+  signal.throwIfAborted()
+  photos.forEach((i,j)=>{
+    if(saved[j])vectors.set(i.id,saved[j])
     else pending.push(i)
-  }
+  })
   progress(pending.length ? 'Загружаем FashionCLIP…' : 'Сравниваем образы…')
   const zones = reference ? [...new Set(['all',...items.map(zoneFor)])]
     .filter((name)=>reference.crops[name] && !reference.embeddings.has(name)) : []
-  const worker = await createSession(!!pending.length || !!zones.length,signal)
+  const imagesNeeded=!!(pending.length||zones.length)
+  const cached=imagesNeeded?null:reuseFit(sets,vectors,lastFit)
+  const worker=imagesNeeded||cached.missing.length?await createSession(imagesNeeded,signal):null
   try {
     async function encode(src, crop) {
       const pixels = await clipPixels(src,crop)
@@ -166,14 +193,15 @@ export async function analyzeLooks(sets, reference, tag, signal, progress) {
       }
       if (tag && image) visualStyle.set(item.id, dot(image,table.get(tag)))
     }
-    const fit = new Map()
-    const complete = sets.filter((set) => set.length >= 2 && set.every((i) => vectors.has(i.id)))
+    const {scores:fit,missing:complete}=cached||reuseFit(sets,vectors,lastFit)
     for (let start=0; start < complete.length; start+=16) {
       const group = complete.slice(start, start+16)
       const scores = await invokeModel(worker, fitBatch(group,vectors,table), signal)
       if (!scores.every(Number.isFinite)) throw Error('Ошибка оценки комплекта')
       group.forEach((set,k) => fit.set(set,scores[k]))
     }
+    signal.throwIfAborted()
+    lastFit={vectors,scores:new Map([...fit].map(([set,score])=>[fitKey(set),score]))}
     return { fit, referenceScores, referenceText, visualStyle, encoded: vectors.size, computed: pending.length }
-  } finally { worker.terminate() }
+  } finally { worker?.terminate() }
 }

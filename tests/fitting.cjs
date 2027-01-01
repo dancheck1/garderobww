@@ -15,6 +15,12 @@ const assert=require('node:assert/strict')
     await p.addInitScript(()=>{
       window.draws=[]
       const gl=WebGL2RenderingContext.prototype, draw=gl.drawElements
+      window.uploads=0
+      const upload=gl.bufferData
+      gl.bufferData=function(...args){
+        if(this.canvas.closest('#fitting'))window.uploads++
+        return upload.apply(this,args)
+      }
       gl.drawElements=function(...args) {
         if (this.canvas.closest('#fitting')) window.draws.push(performance.now())
         return draw.apply(this,args)
@@ -79,8 +85,14 @@ const assert=require('node:assert/strict')
     console.log('390x844, one draw per rotation step, no draws at rest:',speed)
     const stage=p.locator('.fitStage')
     await fit('page:scene')
+    await waitFrame()
+    const beforeLight=await p.evaluate(()=>window.uploads)
     await fit('light:2')
+    await waitFrame()
+    assert.equal(await p.evaluate(()=>window.uploads),beforeLight)
     await fit('pose:1')
+    await waitFrame()
+    assert.ok(await p.evaluate(()=>window.uploads)>beforeLight)
     await shot('studio')
     assert.equal(await stage.getAttribute('data-light'),'2')
     const start=await counter()
@@ -232,6 +244,14 @@ const assert=require('node:assert/strict')
       return pixels[0].reduce((d,v,i)=>d+Math.abs(v-pixels[1][i]),0)/pixels[0].length
     },[previous.toString('base64'),(await image()).toString('base64')])
     const textured=await image()
+    await p.locator('.fitAdjust summary').click()
+    for(let i=0;i<12;i++)await p.locator('.fitCanvas').press('ArrowRight')
+    await waitFrame()
+    assert.equal(await angle(),'180°')
+    assert.ok(await p.locator('[data-align="2"]').isVisible())
+    await fit('front')
+    await waitFrame()
+    assert.equal(await p.inputValue('[data-align="0"]'),'100')
     await fit('rear')
     await waitFrame()
     assert.equal(await angle(),'180°')

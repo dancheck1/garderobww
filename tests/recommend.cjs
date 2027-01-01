@@ -46,6 +46,12 @@ async function testIdeas() {
       })
     })
     await p.context().setOffline(true)
+    await p.addInitScript(()=>{
+      window.workerCount=0
+      window.Worker=class extends Worker {
+        constructor(...args){super(...args);window.workerCount++}
+      }
+    })
     await p.goto(file('build/Garderob.html'))
     await act('settings')
     await restore(db)
@@ -95,11 +101,15 @@ async function testIdeas() {
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true)
     const titles = () => p.locator('.proposal h3').allTextContents()
     const before = await titles()
+    const workers=await p.evaluate(()=>window.workerCount)
+    assert.ok(workers>0)
     await act('ai-clear')
     const second = Date.now()
     await act('ai-start')
     await p.waitForSelector('.proposal')
     const cached = Date.now()-second
+    assert.equal(await p.evaluate(()=>window.workerCount),workers)
+    assert.equal(await p.locator('.proposalMeta').filter({hasText:'FitCheck'}).count(),3)
     const saved = await titles()
     await act('ai-change:0')
     await p.locator('[data-a^="ai-swap:0:"]').first().click()

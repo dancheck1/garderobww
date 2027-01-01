@@ -5,7 +5,8 @@ const W=printWidth,H=printHeight
 
 // For flat-lay photos without alpha, remove only background connected to
 // a consistent border. Leave a busy background or a full-frame print alone.
-function removeBorder(data){
+export function removeBorder(data,W=printWidth,H=printHeight,strict=false){
+  if(W<24||H<24)return false
   const edge=[]
   for(let i=0;i<32;i++){
     const x=Math.floor(i*W/32),y=Math.floor(i*H/32)
@@ -14,13 +15,15 @@ function removeBorder(data){
   if(edge.some(i=>data[i*4+3]<230))return false
   const rgb=[0,1,2].map(c=>edge.map(i=>data[i*4+c]).sort((a,b)=>a-b)[64])
   const distance=i=>Math.max(Math.abs(data[4*i]-rgb[0]),Math.abs(data[4*i+1]-rgb[1]),Math.abs(data[4*i+2]-rgb[2]))
-  if(edge.filter(i=>distance(i)<18).length<110)return false
+  const sorted=edge.map(distance).sort((a,b)=>a-b)
+  if(sorted[109]>=18||strict&&sorted[122]>5)return false
+  const tolerance=Math.min(24,Math.max(9,sorted[109]*2+6))
   const queue=new Int32Array(W*H),visited=new Uint8Array(W*H)
   let count=0
   function visit(i){
     if(visited[i])return
     visited[i]=1
-    if(distance(i)<24)queue[count++]=i
+    if(distance(i)<tolerance)queue[count++]=i
   }
   for(const i of edge)visit(i)
   for(let j=0;j<count;j++){
@@ -31,6 +34,19 @@ function removeBorder(data){
     if(i%W<W-1)visit(i+1)
   }
   if(count<W*H*.08||count>W*H*.92)return false
+  if(strict){
+    // Avoid treating an edge-to-edge picture or a textured scene as a
+    // studio backdrop. Fall back to the segmentation network instead.
+    if(count<W*H*.18||edge.some(i=>distance(i)>tolerance))return false
+    let interior=0,ambiguous=0
+    for(let y=2;y<H-2;y+=5)for(let x=2;x<W-2;x+=5){
+      const d=distance(y*W+x)
+      if(d<tolerance)continue
+      interior++
+      if(d<tolerance+8)ambiguous++
+    }
+    if(interior<W*H*.003||ambiguous>interior*.12)return false
+  }
   for(let j=0;j<count;j++)data[4*queue[j]+3]=0
   return true
 }

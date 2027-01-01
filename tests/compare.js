@@ -7,7 +7,7 @@ import { item, blank } from '../app/src/main/assets/model.js'
 import { catalogRows, catalogTypes } from '../app/src/main/assets/catalog.js'
 import * as current from '../app/src/main/assets/recommend.js'
 
-const base = 'a95576537560a689107b68f5095f86210d977afe'
+const base = '57bfc6ce273192a06d598185423e4aa4af9417d5'
 const src = execFileSync('git',['show',base+':app/src/main/assets/recommend.js'],{encoding:'utf8'})
 const code = src.replace(/from '\.\/([\w-]+\.js)'/g,(_,name)=>
   "from '"+new URL('../app/src/main/assets/'+name,import.meta.url).href+"'")
@@ -22,16 +22,16 @@ for (const row of catalogRows) {
   if (Object.hasOwn(counts,part)) counts[part]++
 }
 const popularity=options.slice().sort((a,b)=>counts[b]-counts[a])
-const ranks = {'3.4':[], '3.5':[], 'Popularity':[]}
+const ranks = {'3.9':[], '4.0':[], 'Popularity':[]}
 for (const [id,kind,cut,answer] of examples) {
   assert.ok(!train.has(id) && options.includes(answer))
   const db = blank()
-  // Rotate all five positions per case. This averages out 3.4's input-order ties.
+  // Rotate all five positions per case. This averages out 3.9's input-order ties.
   for(let offset=0;offset<options.length;offset++) {
     const order = options.slice(offset).concat(options.slice(0,offset))
     db.items = [Object.assign(item(kind),{silhouette:cut}), ...order.map(x=>item(x))]
     const query = {pinned:[db.items[0].id], season:'Любой', occasion:'any'}
-    for (const [name,engine] of [['3.4',former],['3.5',current]]) {
+    for (const [name,engine] of [['3.9',former],['4.0',current]]) {
       const {ranked} = engine.candidates(db,query)
       assert.equal(ranked.length,5)
       const result = engine.rankLooks(ranked,{},5)
@@ -48,3 +48,43 @@ const percent = n=>(100*n).toFixed(2)+'%'
 for (const [name,r] of Object.entries(ranks))
   console.log(name, 'Top-1', percent(mean(r.map(k=>Number(k===1)))), 'Top-3',
     percent(mean(r.map(k=>Number(k<=3)))), 'MRR',mean(r.map(k=>1/k)).toFixed(4))
+
+// Repeated requests with no new feedback. Count the distinct core outfits,
+// ignoring changes of accessories, footwear and coats. Synthetic, not a
+// satisfaction score. Rotate the item order to avoid a favourable tie.
+const categories=[
+  ['tee','shirt','hoodie','knit','polo','jumper'],
+  ['jeans','skirt','pants','shorts','jogger'],
+  ['shoe','sneaker','boot','loafer'],['bag','hat','cap','scarf'],
+]
+const colours=['#263147','#f4e3de','#ac4326','#76967a','#353747','#334556']
+// Keep the age of each impression identical between runs. Millisecond
+// differences otherwise break exact ties differently on different machines.
+const wallClock=Date.now
+let now
+Date.now=()=>now
+for(const [version,engine] of [['3.9',former],['4.0',current]]){
+  let count=0,total=0
+  for(const mode of ['personal','explore'])for(const occasion of ['any','business','walk','active','study','evening']){
+    for(let n=0;n<6;n++){
+      now=1780000000000
+      const db=blank(),distinct=new Set()
+      db.items=categories.flatMap(types=>types.map((_,k)=>
+        item(types[(k+n)%types.length],colours[(k+2*n)%colours.length])))
+      for(let j=0;j<4;j++){
+        now+=30000
+        const {ranked}=engine.candidates(db,{mode,occasion})
+        const batch=engine.rankLooks(ranked)
+        assert.equal(batch.length,3)
+        for(const row of batch){
+          distinct.add(row.base)
+          engine.addReaction(db,'shown',row.items)
+          total++
+        }
+      }
+      count+=distinct.size
+    }
+  }
+  console.log(version,count,'distinct bases in',total,'suggestions. Repeats',percent(1-count/total))
+}
+Date.now=wallClock

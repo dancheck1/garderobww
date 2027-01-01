@@ -78,6 +78,12 @@ async function checkWeb() {
     await second.waitForSelector('.proposal',{timeout:60000})
     assert.match(await second.locator('#aiProgress').innerText(),/сходство/)
     await second.evaluate(() => { window.Worker = class { constructor() { throw Error('simulate low memory') } } })
+    // The same photo and crop stay usable even if no more workers can start.
+    await second.click('[data-a="ai-start"]')
+    await second.waitForSelector('#aiProgress:has-text("Учтено сходство")')
+    // A different crop requires a new embedding and must fall back to rules.
+    const framing=second.locator('[name=ai-framing]')
+    await framing.selectOption(await framing.inputValue()==='right'?'left':'right')
     await second.click('[data-a="ai-start"]')
     await second.waitForSelector('#aiProgress:has-text("Анализ фото недоступен")')
     assert.equal(await second.locator('.proposal').count(),1)

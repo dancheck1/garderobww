@@ -1,4 +1,5 @@
 import { binary } from './resources.js'
+import { removeBorder } from './transfer.js'
 import { dominantColors } from './traits.js'
 function surface(w, h) {
   const canvas = document.createElement('canvas')
@@ -130,9 +131,36 @@ async function infer(ctx, w, h) {
   input.putImageData(alpha, 0, 0)
   const out = surface(w, h)
   out.imageSmoothingQuality = 'high'
-  out.drawImage(input.canvas, 0, 0, w, h)
+  out.drawImage(input.canvas,0,0,w,h)
+  refineBoundary(ctx,out,w,h)
   return out
 }
+// Snap uncertain pixels of the 320px mask to similar colours in the
+// original image. Confident foreground, fine prints and holes stay intact.
+function refineBoundary(ctx,out,w,h){
+  const step=Math.max(1,Math.round(Math.max(w,h)/320))
+  const src=ctx.getImageData(0,0,w,h).data
+  const mask=out.getImageData(0,0,w,h),data=mask.data
+  const alpha=new Uint8Array(w*h)
+  for(let i=0;i<alpha.length;i++)alpha[i]=data[i*4+3]
+  const offsets=[-step,step,-step*w,step*w,-step*w-step,-step*w+step,step*w-step,step*w+step]
+  for(let y=step;y<h-step;y++)for(let x=step;x<w-step;x++){
+    const i=y*w+x,a=alpha[i],j=i*4
+    if(a<4||a>251)continue
+    let weight=1,total=a
+    for(const delta of offsets){
+      const k=(i+delta)*4
+      const d=Math.abs(src[j]-src[k])+Math.abs(src[j+1]-src[k+1])+Math.abs(src[j+2]-src[k+2])
+      const similarity=1/(1+d*d/900)
+      weight+=similarity
+      total+=similarity*alpha[i+delta]
+    }
+    const edge=total/weight
+    data[j+3]=Math.min(255,Math.max(0,a+(edge-a)*1.6))
+  }
+  out.putImageData(mask,0,0)
+}
+
 export function crop(mask) {
   const { width: w, height: h } = mask.canvas,
     p = mask.getImageData(0, 0, w, h).data
@@ -179,21 +207,31 @@ export async function readPhoto(file, segment = true) {
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(im, 0, 0, w, h)
   im.close()
-  const original = ctx.getImageData(0, 0, w, h).data
+  if(!segment){
+    ctx.globalCompositeOperation='destination-over'
+    ctx.fillStyle='#fff'
+    ctx.fillRect(0,0,w,h)
+    return {photo:ctx.canvas.toDataURL('image/jpeg',.9),cut:'',view:'photo',mask:null,matte:''}
+  }
+  const pixels=ctx.getImageData(0,0,w,h)
+  const original=pixels.data
   let transparent = 0
   for (let j = 3; j < original.length; j += 4) if (original[j] < 60) transparent++
   const originalMask = transparent > 0.04 * w * h
   let mask
-  if (segment && originalMask) {
+  if (originalMask) {
     mask = surface(w, h)
     mask.drawImage(ctx.canvas, 0, 0)
+  } else if(!transparent&&removeBorder(original,w,h,true)){
+    mask=surface(w,h)
+    mask.putImageData(pixels,0,0)
   }
   ctx.globalCompositeOperation = 'destination-over'
   ctx.fillStyle = '#fff'
   ctx.fillRect(0, 0, w, h)
   ctx.globalCompositeOperation = 'source-over'
   const photo = ctx.canvas.toDataURL('image/jpeg', 0.9)
-  if (segment && !mask) {
+  if (!mask) {
     try {
       mask = await infer(ctx, w, h)
       mask.globalCompositeOperation = 'source-in'
@@ -306,5 +344,34 @@ export function fabricPalette(mask) {
   if (!mask) return []
   const sample = surface(96, 96)
   sample.drawImage(mask.canvas, 0, 0, 96, 96)
-  return dominantColors(sample.getImageData(0, 0, 96, 96).data)
+  const rgba=sample.getImageData(0,0,96,96).data
+  // Exclude the fringe where foreground mixes with a light/dark backdrop.
+  const inside=rgba.slice()
+  let count=0
+  for(let y=0;y<96;y++)for(let x=0;x<96;x++){
+    const a=4*(96*y+x)+3
+    if(!x||!y||x===95||y===95||Math.min(rgba[a-4],rgba[a+4],rgba[a-384],rgba[a+384])<240)inside[a]=0
+    if(inside[a]>=215)count++
+  }
+  const source=count>150?inside:rgba
+  // Use a channel median within a colour family. Shadows and scattered
+  // highlights should not tint a white or black garment.
+  return dominantColors(source).map(hex=>{
+    const ref=[1,3,5].map(k=>parseInt(hex.slice(k,k+2),16))
+    const hist=new Uint16Array(3*256)
+    let n=0
+    for(let i=0;i<source.length;i+=4){
+      if(source[i+3]<215)continue
+      const d=(source[i]-ref[0])**2+(source[i+1]-ref[1])**2+(source[i+2]-ref[2])**2
+      if(d>45*45)continue
+      n++
+      for(let j=0;j<3;j++)hist[256*j+source[i+j]]++
+    }
+    if(n<15)return hex
+    return '#'+ref.map((_,j)=>{
+      let sum=0,k=0
+      while(k<255&&(sum+=hist[256*j+k])<n/2)k++
+      return k.toString(16).padStart(2,'0')
+    }).join('')
+  })
 }
