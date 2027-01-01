@@ -121,7 +121,7 @@ export function makeFigure(person,clothes,print=false,level=1) {
     }})
   }
   if(skirt) {
-    const bottomY=dress?48:57,c=dress?top.color:bottom.color
+    const bottomY=dress?48-(top.hemPreview||0):57,c=dress?top.color:bottom.color
     const spread=6.2+amount*1.7
     mesh.material(fabricKind(dress?top:bottom))
     loft(c,D([[bottomY,hip+spread,16.9],[bottomY+1,hip+spread,17.1],[bottomY+1.4,hip+spread-.2,16.82,0,0,.91],
@@ -134,10 +134,15 @@ export function makeFigure(person,clothes,print=false,level=1) {
       [0,95,11.92*depth]],.19,13,6,0)
     for(const s of [-1,1]) {
       const stitch=tone(c,lower==='jeans'?1.83:1.26)
-      strand(stitch,[[s*9.52*hips,93,11.19*depth],[s*14.21*hips,88,9.74*depth],
-        [s*17.9*hips,84,6.13*depth]],.14,10,5,0)
-      if(lower==='jeans')strand(stitch,[[s*5.91*hips,88,-12*depth],[s*6.86*hips,79,-11.61*depth],
-        [s*10.4*hips,77,-11.45*depth],[s*14.7*hips,79,-10*depth],[s*15.3*hips,88,-9.6*depth]],.13,13,5,0)
+      // Follow the curved waistband instead of leaving straight pocket
+      // edges suspended in front of slim or shallow jeans.
+      const along=(y,angle,w,d,z)=>[s*(w*Math.sin(angle)-.07),y,z+(d*depth+.10)*Math.cos(angle)]
+      strand(stitch,[along(93,.56,hip,12.07,0),along(90,.73,hip+.48,12.2,-.12),
+        along(87,.91,hip+.97,12.31,-.24),along(84,1.10,hip+.96,12.25,-.42)],.14,12,5,0)
+      if(lower==='jeans')strand(stitch,[along(88,2.81,hip+.87,12.28,-.2),
+        [s*6.86*hips,79,-11.61*depth],[s*10.4*hips,77,-11.45*depth],
+        [s*14.1*hips,79,-10*depth],along(83,2.32,hip+1,12.12,-.41),
+        along(88,2.28,hip+.87,12.28,-.2)],.13,16,5,0)
     }
   }
 
@@ -146,7 +151,7 @@ export function makeFigure(person,clothes,print=false,level=1) {
     [148,6.22,5.93,0,-.86,.8],[152,5.47,5.76,0,-1.03,.86],
     [156,5.22,5.51,0,-1.19,.57],[160,5.61,5.57,0,-1.16,.5],[163,5.32,5.16,0,-1.03,.44]],{n:30})
 
-  const hem=dress?94:91-fit*4
+  const hem=dress?94:91-fit*4-(top.hemPreview||0)
   const shoulderSpan=(tank?15.7:19.2)*shoulder+.68*volume
   const hemWidth=Math.max(pelvis+.62,waist+1.26)+Math.max(0,volume*.87)
   const shirtWidth=chest+1.24+volume
@@ -183,7 +188,7 @@ export function makeFigure(person,clothes,print=false,level=1) {
   if(fitted&&upper==='tee'){
     loft(tone(shirt,.81),[[147.14,8.49,7.85,0,-.8,.82],[147.55,8.41,7.81,0,-.8],
       [149.32,7.41,7.17,0,-.82],[149.45,5.66,5.47,0,-.84,.77]],
-      {n:36,kind:3,fabric:.024,bend:(_y,_a,_s,c)=>[.08,-2.62*c]})
+      {n:36,kind:3,print:photoPanel('top'),trim:true,fabric:.024,bend:(_y,_a,_s,c)=>[.08,-2.62*c]})
   }
   if(!fitted){
     loft(shirt,D(layerRows),{n:48,print:photoPanel('top'),panelV:dress?v=>.46+v*.54:null,fabric:.37+fit*.11,bend:clothBend})
@@ -224,7 +229,7 @@ export function makeFigure(person,clothes,print=false,level=1) {
     const kind=layer.style,c=layer.color,puff=kind==='down'
     const formal=['blazer','coat','cardigan'].includes(kind)
     const cut=garmentCut(layer,person)
-    const shellY=kind==='coat'?63:Math.min(previousHem-2,kind==='blazer'?84:89)-cut*2
+    const shellY=(kind==='coat'?63:Math.min(previousHem-2,kind==='blazer'?84:89)-cut*2)-(layer.hemPreview||0)
     extraWidth+=(puff?3.7:1.88)+(cut>0?cut*1.72:cut*.52)
     extraDepth+=(puff?3.52:1.83)+(cut>0?cut*1.37:cut*.24)
     const pullover=['hoodie','sweat','knit','jumper'].includes(kind)
@@ -308,7 +313,7 @@ export function makeFigure(person,clothes,print=false,level=1) {
     const az=y=>y>113?-1.49+(y-113)*.046:-1.49+(113-y)*.205
     const x=s*reach
     mesh.material(5)
-    const cap=sleeves?95:tank?146:fitted?137:130
+    const cap=sleeves?98:tank?146:fitted?139:134
     if(!armPattern(mesh,person,s,reach,cap,shoulderX-18.41)){
       const hand=[[80.1,1.64,3.54,x,5.3,.81],[82.27,2.1,4.13,x,5.1],
         [85.21,2.51,4.16,x,4.74],[87.82,2.35,3.31,x,4.26],[90.18,2.51,3.42,x,3.55,.94]]
@@ -327,7 +332,7 @@ export function makeFigure(person,clothes,print=false,level=1) {
         [x-s*2.44,79.48,10.17,.73]],1.37,9,7)
     }
     if(tank||fitted)continue
-    const cuff=sleeves?88-1.6*sleeveFit:121-sleeveFit*4
+    const cuff=(sleeves?88-1.6*sleeveFit:121-sleeveFit*4)-(sleeveRow.sleevePreview||0)
     const c=sleeveRow.color
     const add=(padded?1.87:coats.length ? .75:0)+coats.length*.33
     const topW=6.85*arm+add+Math.max(volume*.54,sleeveFit*.98)
@@ -335,20 +340,20 @@ export function makeFigure(person,clothes,print=false,level=1) {
     const rows=[[cuff,w,w+.56],[cuff+1,w+.16,w+.62],[cuff+2.86,w+.08,w+.59]]
     if(sleeves)rows.push([cuff+5.66,w+1.31,w+1.92],[104,topW-.56,topW+.07],
       [111,topW-.83,topW-.27],[113,topW-.66,topW-.07])
-    rows.push([130,topW,topW+.72],[137,topW+.13,topW+1],
+    rows.push([Math.max(130,cuff+3.9),topW,topW+.72],[137,topW+.13,topW+1],
       [141,topW-.38,topW+.51],[143.45,topW-1.89,topW-1.25],[144.72+add*.41,2.78,3.62],
       [145+add*.41,.6,1.5])
     const material=fabricKind(sleeveRow)
     mesh.material(material)
     loft(c,rows.map(([y,r,d])=>[y,r,d*(.63+.37*depth),ax(y),az(y),y===cuff ? .8:1]),{
-      n:32,fabric:.15,bend:(y,a,sn,co,t)=>{
+      n:32,fabric:.15,sleeve:s,print:photoPanel(outer?'outer':mid?'mid':'top'),bend:(y,a,sn,co,t)=>{
         const elbow=gaussFit((y-112)/8.65)*Math.sin(y*1.31+sn*s*2.84)*(.45+.12*co)
         const ripple=padded ? .47*Math.sin(t*.71+.31*sn):0
         return [elbow+ripple,.33*sn*s,1-.34*Math.max(0,-sn*s)*gaussFit((y-123)/21)+.16*ripple]
       }})
     const end=cuff+(sleeves?3.7:1.04)
     loft(tone(c,.85),[[cuff-.23,w+.53,(w+1.19)*(.63+.37*depth),ax(cuff),az(cuff)],
-      [end,w+.69,(w+1.34)*(.63+.37*depth),ax(end),az(end)]],{n:25,kind:material===2?2:3})
+      [end,w+.69,(w+1.34)*(.63+.37*depth),ax(end),az(end)]],{n:25,kind:material===2?2:3,trim:true,sleeve:s,print:photoPanel(outer?'outer':mid?'mid':'top')})
   }
   if (scarf) {
     mesh.material(3)

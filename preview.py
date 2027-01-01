@@ -29,7 +29,7 @@ async function binary(name){
  return out.buffer
 }
 ''']
-common = ['icons','controls','art','storage','images','traits','model','figure-mesh','avatar','face-data','head-data','studio-light',
+common = ['icons','controls','art','storage','images','traits','model','figure-mesh','avatar','face-data','head-data','transfer','studio-light',
           'portrait','figure','mirror','fitting']
 full = ['sky','photo','weather','studio','picker','inspector','captions','catalog','samples','patterns','inspiration','vision','recommend','taste','ideas','app']
 for name in common + ([] if fitting else full):

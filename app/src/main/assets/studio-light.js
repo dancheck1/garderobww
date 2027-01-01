@@ -5,7 +5,7 @@ precision highp float;
 in vec3 position;
 in vec3 normal;
 in vec4 color;
-in vec4 weave;
+in vec4 weave, sleeveMap;
 uniform mat4 modelViewMatrix, projectionMatrix;
 uniform mat3 normalMatrix;
 uniform float breath, bodyHeight;
@@ -13,6 +13,7 @@ out vec3 N, P, dye;
 out vec4 fabric;
 flat out int kind, panelId;
 out float garmentZ;
+out vec4 sleeveUV;
 void main(){
   vec3 point=position;
   float lift=smoothstep(.53,.79,point.y/bodyHeight);
@@ -29,6 +30,7 @@ void main(){
   kind=int(color.w+.5)%8;
   panelId=int(color.w+.5)/8;
   garmentZ=position.z;
+  sleeveUV=sleeveMap;
 }`
 
 export const wardrobeFragment = `#version 300 es
@@ -37,11 +39,14 @@ precision highp sampler2DArray;
 uniform sampler2DArray swatches,groom;
 uniform sampler2D artwork;
 uniform vec4 photoFit[4];
+uniform vec3 photoTune[8];
+uniform vec4 photoDye[24];
 uniform float detail, lighting;
 in vec3 N, P, dye;
 in vec4 fabric;
 flat in int kind, panelId;
 in float garmentZ;
+in vec4 sleeveUV;
 out vec4 pixel;
 
 float gloss(vec3 n,vec3 l,float r){
@@ -67,11 +72,14 @@ void main(){
   vec3 px=dFdx(P), py=dFdy(P);
   vec2 sx=dFdx(st),sy=dFdy(st);
   if(cloth){
+    float sleeve=sleeveUV.x;
+    float shoulder=smoothstep(.33,.56,abs(sleeve));
+    float weaveLight=1.;
     if(detail>0.){
       vec4 f=textureGrad(swatches,vec3(st,float(kind-1)),sx,sy);
       float strength=kind==2?.93:kind==4?.44:.68;
       float tint=clamp(f.b*2.,.57,1.46);
-      albedo*=mix(1.,tint*tint,strength);
+      weaveLight=mix(1.,tint*tint,strength);
       rough=clamp(mix(kind==4?.44:.76,f.a,.44),.32,.94);
       if(detail>1.){
         vec3 a=cross(py,n), b=cross(n,px);
@@ -86,17 +94,44 @@ void main(){
     if(panelId>0){
       // A back photo is taken facing the back, so its horizontal axis is
       // reversed in garment coordinates. Keep the two sides isolated at seams.
-      float rear=step(garmentZ,0.);
-      float u=.5+.5*mix(fabric.z,-fabric.z,rear);
-      vec4 f=photoFit[panelId-1];
+      float depth=mix(garmentZ,sleeveUV.w*32.,shoulder);
+      float rear=step(depth,0.);
+      int slot=panelId-1;
+      int face=slot*2+int(rear);
+      vec3 tune=photoTune[face];
+      vec4 f=photoFit[slot];
       vec2 fit=mix(f.xy,f.zw,rear);
-      vec2 xy=(vec2(u,fabric.w-fit.y)-.5)/max(.5,fit.x)+.5;
-      vec2 stp=clamp(xy,.002,.998);
-      vec2 uv=vec2((stp.x+rear)*.5,(4.-float(panelId)+stp.y)*.25);
+      float u=.5+.5*mix(fabric.z,-fabric.z,rear);
+      vec2 xy=(vec2(u-tune.x,fabric.w-fit.y)-.5)/max(.5,fit.x)+.5;
+      float rightArm=step(0.,sleeve*(1.-2.*rear));
+      vec4 ground=photoDye[face*3];
+      vec4 cuff=photoDye[face*3+1+int(rightArm)];
+      vec3 base=mix(albedo,ground.rgb*ground.rgb,ground.a*tune.y);
+      vec3 armBase=mix(base,cuff.rgb*cuff.rgb,cuff.a*tune.z*tune.y);
+      albedo=mix(base,armBase,shoulder);
+      // A 512px tile contains a central 352px panel and two 80px strips.
+      // Sleeves stay in place when the chest logo is moved.
+      bool arm=shoulder>.5;
+      float tx=arm?432.*rightArm+80.*clamp(sleeveUV.y,.014,.986):80.+352.*clamp(xy.x,.002,.998);
+      float ty=clamp(arm?sleeveUV.z:xy.y,.002,.998);
+      vec2 uv=vec2((tx+rear*512.)/1024.,(4.-float(panelId)+ty)*.25);
       vec4 panel=texture(artwork,uv);
-      float seam=smoothstep(.35,3.8,abs(garmentZ));
-      albedo=mix(albedo,panel.rgb*panel.rgb,panel.a*seam*.94);
+      float blend=arm?smoothstep(.5,.8,shoulder)*tune.z:1.-smoothstep(.15,.5,shoulder);
+      float sideFade=smoothstep(.04,arm?.81:3.3,abs(depth));
+      if(abs(fabric.z)>2.5)blend=0.;
+      albedo=mix(albedo,panel.rgb*panel.rgb,panel.a*sideFade*blend*tune.y*.94);
     }
+    albedo*=weaveLight;
+    // A recessed hem with two rows of thread. Fade detail at distance to
+    // avoid a flickering dotted edge on small displays.
+    float hem=mix(fabric.w*56.,sleeveUV.z*27.,shoulder);
+    float edge=abs(hem-1.42);
+    float aa=max(.043,fwidth(hem));
+    float seam=(1.-smoothstep(.17,.18+aa,edge))*smoothstep(.03,.38,hem);
+    float stitch=1.-smoothstep(.036,.054+aa,abs(edge-.22));
+    float thread=detail>1.?(.64+.36*sin(fabric.x*12.))*(1.-smoothstep(.17,.5,aa)):0.;
+    albedo*=1.-.14*seam+.22*thread*stitch;
+    albedo*=1.-.28*(1.-smoothstep(.0,.25,abs(shoulder-.5)));
   }
   if(kind==6){
     if(fabric.z>.5){
