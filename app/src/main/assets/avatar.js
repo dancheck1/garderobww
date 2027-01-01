@@ -54,9 +54,12 @@ export function armPattern(mesh,person,s,reach,cap,offset){
     const midX=26.5-2.1*upper-5.8*upper*upper
     const midZ=y>113?-2+(y-113)*.048:Math.min(6,-2+(113-y)*.262)
     const relax=satFit((85-y)/13)
-    const dx=(reach-26.25)*(1-upper)+offset*upper+relax*.65
-    const light=ao*(.72+.28*satFit((cap-y-1)*.15))
-    return mesh.vertex(s*(midX+dx+(x-midX)*radius),y,midZ+(z-midZ)*radius*(1-relax*.32),person.skin,light,x,y,5)
+    const bend=relax*relax
+    const finger=satFit((82-y)/7)
+    const tuck=1-.12*satFit((y-cap+5)/5)
+    const dx=(reach-26.25)*(1-upper)+offset*upper+relax*.52-.98*bend
+    const light=ao*(.54+.46*satFit((cap-y-1)*.12))*(1-.09*finger)
+    return mesh.vertex(s*(midX+dx+(x-midX)*radius*tuck),y+.51*bend,midZ+(z-midZ)*radius*tuck*(1-relax*.27)+.6*finger,person.skin,light,x,y,5)
   },s<0)
   return true
 }
@@ -91,6 +94,9 @@ export function trouserPattern(mesh,person,row,fit,panel,kind,shoe){
     X+=s*(1.08*gaussFit((y-51)/12)-1.13*gaussFit((y-31)/9))
     X*=1-.056*satFit((y-78)/11)
     Z*=1-.24*satFit((y-72)/19)
+    const ankle=satFit((26-y)/15)
+    const foot=12.34+10.4*(hips-1)+Math.max(0,fit)*.82
+    X+=(s*foot-center*(1+(hips-1)*(.64+.36*k)))*ankle
     const Y=hem+(y-6.8)*(96-hem)/98.4
     const px=split*(s*.5+(x-center)/15)+(1-split)*(x/19.4)
     return mesh.vertex(X,Y,Z,row.color,ao*(1+.10*crease),x,y,kind+panel*8,px,k)
@@ -106,6 +112,8 @@ export function shirtPattern(mesh,person,row,fit,panel,kind,reach){
   const depth=person.depth/100,hip=person.hips/100
   const lower=name==='tee'?94.5:name==='polo'?84.7:88.7
   const length=88-fit*3.2-(row.hemPreview||0)
+  const texture=kind===4?.42:kind===3?.79:1
+  const roomScale=fit>0?.94:1.04
   emitPattern(mesh,name,(x,y,z,arm,ao)=>{
     arm=satFit(arm)
     const s=Math.sign(x),w=Math.abs(x)
@@ -117,7 +125,7 @@ export function shirtPattern(mesh,person,row,fit,panel,kind,reach){
     const hemWeight=satFit((107-y)/12)
     const scale=long?1.045:name==='tee'?1.105:1
     const cloth=(scale-hemWeight*Math.max(0,hip-1)*.34)*(1-neck)+neck
-    const room=2.63*gaussFit((y-110)/12)
+    const room=2.63*roomScale*gaussFit((y-110)/12)
     const X=x*(broad*cloth+(ease*(1-.35*hemWeight)+room)/17.4*(1-neck))
     const waistD=gaussFit((y-101)/13)
     const gravity=.6*gaussFit((y-114)/12)
@@ -141,9 +149,11 @@ export function shirtPattern(mesh,person,row,fit,panel,kind,reach){
     const tz=shell*(1-arm)+(armZ+(z-armZ)*sleeve)*arm
     const fold=.41*Math.sin(.82*y+.37*x)*gaussFit((y-104)/8)
       +.29*Math.sin(.53*y-.45*x)*gaussFit((y-119)/9)
-    const wrinkle=fold*(1-arm)*(.84+.21*fit)
+    const sideDrape=.29*Math.sin(.53*x+.11*y)*gaussFit((y-lower)/13)
+    const wrinkle=(fold+sideDrape)*(1-arm)*(.82+.21*fit)*texture
     const hemSeam=gaussFit((y-lower-1.6)/1.07)*.19*(1-arm)
-    const shade=ao*(1+.22*wrinkle-hemSeam-.18*gaussFit((y-143)/5)*gaussFit(w/9))
+    const armHole=gaussFit((w-15.6)/3.2)*gaussFit((y-129)/6.7)
+    const shade=ao*(1+.19*wrinkle-hemSeam-.22*gaussFit((y-145)/5)*gaussFit(w/9)-.15*armHole)
     // Independent UV charts overlap at the shoulder. The rig weight
     // provides a smooth seam even for the coarse T-shirt shoulder mesh.
     const base=long?86:name==='tee'?126.8+(w-19)*.28:116
@@ -151,9 +161,14 @@ export function shirtPattern(mesh,person,row,fit,panel,kind,reach){
     const half=long?3+2.7*t:5.8
     const center=long?midX-.68:midX-1.42
     const outside=satFit(.5+(w-center)/(2*half))
-    const printX=x/(17.3-2.55*gaussFit((y-114)/11))
+    // The material seam follows a smooth armhole, independent of the rough
+    // arm bone weights. Keep the centre of a chest logo almost planar.
+    const inset=15.23+.085*(y-129)-.013*z*z
+    const join=satFit((y-124)/5)
+    const seam=arm*(1-join)+satFit(.46+(w-inset)/6.2)*join
+    const printX=x/(16.91-1.11*gaussFit((y-114)/12))
     return mesh.vertex(tx,ty,tz+Math.sign(tz)*wrinkle,row.color,shade,x,y,kind+8*panel,
-      printX,mid,s*arm,outside,t,z-armZ)
+      printX,mid,s*seam,outside,t,z-armZ)
   })
   return true
 }

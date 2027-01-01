@@ -168,7 +168,17 @@ export function openFitting(wardrobe, picked, art, localPanel) {
     clearTimeout(timer)
     timer=setTimeout(()=>{note.textContent=''},2800)
   }
-  const viewer=mirrorView(el('.fitStage'),report)
+  const viewer=mirrorView(el('.fitStage'),report,(back)=>{
+    if(rear===back)return
+    rear=back
+    if(page!=='outfit'||!photoRows().some(row=>row.backCut))return
+    const expanded=el('.fitAdjust')?.open, scroll=panel.scrollTop
+    show(true)
+    if(expanded&&el('.fitAdjust')){
+      el('.fitAdjust').open=true
+      panel.scrollTop=scroll
+    }
+  })
   const photoRows=()=>['top','mid','outer','bottom'].map(k=>chosen[k]).filter(Boolean)
   const canPrint=()=>photoRows().some(row=>row.backCut||row.view==='cut'&&row.cut||row.stripe)
   function redraw() {
@@ -272,11 +282,14 @@ export function openFitting(wardrobe, picked, art, localPanel) {
       <div class="fitSlots">${layers.map((key)=>button('slot:'+key,fitSlots[key],'',slot===key)).join('')}</div>
       ${localPanel&&active&&['top','bottom','mid','outer'].includes(slot)?`
         <div class="fitLoad">${[['cut','Фото спереди'],['backCut','Фото сзади']].map(([key,title])=>
-          '<label>'+icon(active[key]?'check':'image',16)+title+'<input hidden type="file" accept="image/*" data-panel="'+key+'"></label>').join('')}</div>
+          '<label>'+icon(active[key]?'check':'image',16)+title+'<input type="file" accept="image/*" data-panel="'+key+'"></label>').join('')}</div>
         <p>Фото вещи на однотонном фоне или PNG без фона. Снимки удалятся при закрытии примерки.</p>
-        ${active.cut||active.backCut?button('clearPhotos','Убрать снимки','fitPrint'):''}`:''}
+        `:''}
+      <div class="fitActions">
+      ${localPanel&&(active?.cut||active?.backCut)?button('clearPhotos','Убрать снимки','fitPrint'):''}
       ${canPrint() ? button('print',icon(print?'check':'image',16)+(photoRows().some(r=>r.cut||r.backCut)?'Принты с фото':'Полоски'),'fitPrint',print):''}
       ${photoRows().some(row=>row.backCut)?button('rear',icon('rotate-cw',16)+(rear?'Спереди':'Со спины'),'fitPrint'):''}
+      </div>
       ${placement(active)}
       <div class="fitRack">${basic+extra+itemList}</div>
       ${['top','mid','bottom','outer'].includes(slot)&&(active||base)&&!(slot==='bottom'&&chosen.top?.style==='dress') ?

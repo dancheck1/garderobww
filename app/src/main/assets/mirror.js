@@ -1,6 +1,7 @@
 import { printWidth, printHeight, sleeveWidth, printLayout, paintSleeve, photoColours } from './transfer.js'
 import { binary } from './resources.js'
 import { loadImage } from './storage.js'
+import { tintFabric } from './figure-mesh.js'
 import { makeFigure } from './figure.js'
 import { installAvatar } from './avatar.js'
 import { wardrobeVertex, wardrobeFragment, fittingQuality } from './studio-light.js'
@@ -16,20 +17,23 @@ async function getStudio(){
 
 // Share only the WebGL context across visits. A disposed mirror keeps neither
 // wardrobe data nor photo textures. Motion is opt-in and pauses offscreen.
-export function mirrorView(surface, report) {
+export function mirrorView(surface, report, onFacing) {
   let O,renderer,gl,camera,model,program,swatches,groom,artwork
   let animation=0,turning=false
+  let lastShape='',lastCamera='',lastAngle
   let angle=-16,zoom=0,frame=0,dirty=true,sizeChanged=true,closed=false
   let person,clothes,active,request=0,drag,pending
   const label=surface.querySelector('.fitDegree output')
   const host=surface.querySelector('.fitCanvas')
   const adjust=Array(16).fill(0),tune=Array(24).fill(0)
-  const dyeSet=Array(24*4).fill(0)
+  const dyeSet=Array(24*4).fill(0),baseLight=[1,1,1,1]
   const defaultPlacement=()=>[100,0,100,0,0,100,100,0,100,100]
   const placements=new Map()
   function updatePlacement(){
     places.forEach((slot,i)=>{
       const row=clothes[slot]
+      const [r,g,b]=tintFabric(row?.color||'#ffffff',1)
+      baseLight[i]=.299*r+.587*g+.114*b
       const shift=placements.get(row?.id||row?.photoKey||slot)||defaultPlacement()
       for(let j=0;j<4;j++)adjust[4*i+j]=shift[j]/100
       for(let j=0;j<6;j++){
@@ -48,7 +52,7 @@ export function mirrorView(surface, report) {
   const queue=()=>{
     if(!closed&&program&&!frame&&!document.hidden)frame=requestAnimationFrame(draw)
   }
-  const resize=new ResizeObserver(()=>{sizeChanged=true;queue()})
+  const resize=new ResizeObserver(()=>{sizeChanged=true;lastCamera='';queue()})
   function draw(time){
     frame=0
     clearTimeout(animation)
@@ -83,27 +87,40 @@ export function mirrorView(surface, report) {
         }
         sizeChanged=false
       }
-      const aspect=gl.canvas.width/gl.canvas.height
-      const {height}=person
-      const span=Math.max([height+15,113,48,92][zoom],[109,96,44,74][zoom]/aspect)
-      const center=[height/2+1,height-47,height-18,height*.252][zoom]
-      const half=span/2
-      camera.orthographic({top:half,bottom:-half,left:-half*aspect,right:half*aspect,near:.1,far:900})
-      camera.position.set(0,center+(zoom===2?3:18),430)
-      camera.lookAt([0,center,0])
+      // Breathing only changes one uniform. Rebuild the camera and touch
+      // layout when the viewport, framing or height actually changes.
+      const cameraKey=[gl.canvas.width,gl.canvas.height,person.height,zoom].join('/')
+      const moved=lastCamera!==cameraKey
+      if(moved){
+        lastCamera=cameraKey
+        const aspect=gl.canvas.width/gl.canvas.height
+        const {height}=person
+        const span=Math.max([height+15,113,48,92][zoom],[109,96,44,74][zoom]/aspect)
+        const center=[height/2+1,height-47,height-18,height*.252][zoom]
+        const half=span/2
+        camera.orthographic({top:half,bottom:-half,left:-half*aspect,right:half*aspect,near:.1,far:900})
+        camera.position.set(0,center+(zoom===2?3:18),430)
+        camera.lookAt([0,center,0])
+        const h=host.clientHeight
+        const shade=surface.querySelector('.fitShadow')
+        shade.style.top=(host.offsetTop+h*(.5+center/span))+'px'
+        shade.style.width=(h*81/span)+'px'
+      }
       model.rotation.y=angle*Math.PI/180
-      label.value=Math.round((angle%360+360)%360)%360+'°'
-      const base=host.offsetTop+host.clientHeight*(.5+center/span)
-      const shade=surface.querySelector('.fitShadow')
-      shade.style.top=base+'px'
-      shade.style.width=(host.clientHeight*81/span)+'px'
-      shade.style.transform='translate(-50%,-50%) scaleX('+(.74+.26*Math.abs(Math.cos(model.rotation.y)))+')'
+      if(angle!==lastAngle){
+        lastAngle=angle
+        label.value=Math.round((angle%360+360)%360)%360+'°'
+        const facing=Math.cos(model.rotation.y)
+        if(Math.abs(facing)>.02)onFacing?.(facing<0)
+        const sx=.74+.26*Math.abs(facing)
+        surface.querySelector('.fitShadow').style.transform='translate(-50%,-50%) scaleX('+sx+')'
+      }
       program.uniforms.breath.value=person.motion?Math.sin(time*.00147):0
-      program.uniforms.bodyHeight.value=height
+      program.uniforms.bodyHeight.value=person.height
       program.uniforms.lighting.value=person.light
       renderer.render({scene:model,camera,sort:false,frustumCull:false})
       if(!gl.canvas.isConnected)host.replaceChildren(gl.canvas)
-      surface.dataset.engine='ogl'
+      if(!surface.dataset.engine)surface.dataset.engine='ogl'
       if(person.motion)animation=setTimeout(queue,level?42:66)
     }catch(error){console.warn('Примерка',error);unavailable()}
   }
@@ -149,7 +166,7 @@ export function mirrorView(surface, report) {
       artwork=new O.Texture(gl,{generateMipmaps:false,minFilter:gl.LINEAR})
       program=new O.Program(gl,{vertex:wardrobeVertex,fragment:wardrobeFragment,cullFace:null,
         uniforms:{breath:{value:0},bodyHeight:{value:180},lighting:{value:0},
-          swatches:{value:swatches},groom:{value:groom},artwork:{value:artwork},photoFit:{value:adjust},photoTune:{value:tune},photoDye:{value:dyeSet},detail:{value:1}}})
+          swatches:{value:swatches},groom:{value:groom},artwork:{value:artwork},photoFit:{value:adjust},photoTune:{value:tune},photoDye:{value:dyeSet},baseLight:{value:baseLight},detail:{value:1}}})
       if(!gl.getProgramParameter(program.program,gl.LINK_STATUS))throw Error('WebGL shader')
       resize.observe(host)
       if(pending)update(...pending)
@@ -258,10 +275,18 @@ export function mirrorView(surface, report) {
       sizeChanged=true
     }
     surface.dataset.light=settings.light
-    person=settings;clothes=items;dirty=true
+    person=settings;clothes=items
     updatePlacement()
     if(!program)return
     const source=sources(items,print)
+    // Keep only small scalar inputs. Never serialise a photo. Swapping the
+    // image on an active panel changes the atlas but not the garment mesh.
+    const {motion,light,...shape}=settings
+    const key=JSON.stringify([shape,...Object.entries(items).map(([slot,row])=>[
+      slot,row.style,row.color,row.material,row.silhouette,row.fitPreview,
+      row.hemPreview,row.sleevePreview,!!source[slot]
+    ])])
+    if(key!==lastShape){lastShape=key;dirty=true}
     if(!unchanged(active,source)){
       active=source
       const ticket=++request

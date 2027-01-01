@@ -7,6 +7,7 @@ import { regionsFor, referenceHints } from '../app/src/main/assets/inspiration.j
 import { patternScore, shapeOf, personalPatterns } from '../app/src/main/assets/patterns.js'
 import { catalogRows, catalogTypes, catalogStyles, catalogCuts } from '../app/src/main/assets/catalog.js'
 import { stylePhotos } from '../app/src/main/assets/samples.js'
+import { fitKey,reuseFit } from '../app/src/main/assets/vision.js'
 import { aesthetics } from '../app/src/main/assets/traits.js'
 
 const wardrobe = (...items)=>({...blank(),items})
@@ -103,6 +104,40 @@ test('A two-look photo selects the right half and palette matching happens befor
   assert.equal(referenceHintsMap.get(last.id),1)
   assert.equal(best(db,{referenceHints:referenceHintsMap}),last)
   assert.notEqual(best(db,{referenceHints:referenceHintsMap,excluded:[last.id]}),last)
+})
+
+test('New shoes alone do not turn a recent base into a new suggestion',()=>{
+  const a=top(), b=top(), denim=item('jeans'), shoes=item('sneaker'), spare=item('sneaker')
+  const db=wardrobe(a,b,denim,shoes,spare)
+  addReaction(db,'shown',[a,denim,shoes])
+  assert.equal(best(db,{pinned:[spare.id]}),b)
+  assert.equal(best(db,{pinned:[spare.id,a.id]}),a)
+})
+
+test('Thick loose layers fit better under a relaxed jacket',()=>{
+  const hoodie=Object.assign(item('hoodie'),{material:'Флис',silhouette:'oversize'})
+  const slim=Object.assign(item('jacket'),{silhouette:'slim'})
+  const loose=Object.assign(item('jacket'),{silhouette:'relaxed'})
+  const db=wardrobe(hoodie,item('jeans'),slim,loose)
+  const {ranked}=candidates(db,{season:'Осень'})
+  assert.equal(ranked.length,2)
+  assert.ok(ranked.find(x=>x.items.includes(loose)).match>ranked.find(x=>x.items.includes(slim)).match)
+})
+
+test('FitCheck reuses only identical vectors, labels and input order',()=>{
+  const set=[top(),item('jeans')]
+  const vectors=new Map(set.map(i=>[i.id,new Float32Array(512)]))
+  const previous={vectors,scores:new Map([[fitKey(set),0]])}
+  const same=structuredClone(vectors)
+  assert.equal(reuseFit([set],same,previous).scores.get(set),0)
+  for(const changed of [[...set].reverse(),[{...set[0],style:'shirt'},set[1]],[{...set[0],color:'#101010'},set[1]]]){
+    assert.equal(reuseFit([changed],same,previous).missing.length,1)
+  }
+  same.get(set[0].id)[511]=.00001
+  assert.equal(reuseFit([set],same,previous).missing.length,1)
+  same.delete(set[0].id)
+  const skipped=reuseFit([set],same,previous)
+  assert.equal(skipped.missing.length+skipped.scores.size,0)
 })
 
 test('Explore can find a new style before there is any wear history',()=>{

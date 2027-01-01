@@ -4,7 +4,7 @@ import { styles } from './art.js'
 import { aesthetics } from './traits.js'
 import { available, look } from './model.js'
 import { tasteQuiz } from './taste.js'
-import { analyzeLooks } from './vision.js'
+import { analyzeLooks, clearFitScores } from './vision.js'
 import { addReaction, candidates, explanation, occasions, rankLooks, signature } from './recommend.js'
 
 export function createIdeas({ state, forecastNow, render, modal, close, commit, toast, art, log, seasons, tryOn }) {
@@ -22,6 +22,7 @@ export function createIdeas({ state, forecastNow, render, modal, close, commit, 
   }
   function reset() {
     stop()
+    clearFitScores()
     query = defaults()
     reference = ''
   }

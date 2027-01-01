@@ -22,15 +22,15 @@ export function makePortrait(mesh, person, hat) {
       const blush=z>5?spot(4.4,-2,2.06,1.55):0
       const rgb=[skinRGB[0]*(1-.16*lip),skinRGB[1]*(1-.36*lip-.07*blush),skinRGB[2]*(1-.32*lip-.04*blush)]
       if(pigment){
-        const blend=z>4?.58:.36
+        const blend=z>4?.56:.35
         for(let c=0;c<3;c++)rgb[c]*=1+blend*(pigment[i+c]/180-1)
       }
-      const ao=z>5?1-.16*spot(3.1,.15,1.91,.91)-.28*spot(.64,-4.42,.58,.34)
+      const ao=z>5?1-.21*spot(3.1,.15,1.91,.91)-.28*spot(.64,-4.42,.58,.34)
         -.21*spot(.1,-8.22,1.5,.51)-.15*spot(1,5,5,1.2):.88
       const w=wide*(1+(jaw-1)*Math.min(1,Math.max(0,-y/7)))
       // Fit the crown inside the hair cap, and blend the nape into the common neck.
       const k=Math.max(0,Math.min(1,(y-1.6)/10.4))
-      const neck=Math.max(0,Math.min(1,(-y-7.5)/4.5))*Math.max(0,Math.min(1,(5-z)/2.8))
+      const neck=Math.max(0,Math.min(1,(-y-6.2)/5.1))*Math.max(0,Math.min(1,(5-z)/2.8))
       indices.push(vertex(x*w*(1-.16*k-.19*neck),Y+2.72+y-2.47*k,z*(1-.17*k-.56*neck)-neck,rgb,ao))
     }
     for(let i=0;i<headFaces.length;i+=4){
@@ -39,11 +39,11 @@ export function makePortrait(mesh, person, hat) {
     }
     for(const s of [-1,1]){
       const x=3.08*wide*s,y=Y+2.72
-      oval('#ded2c9',x,y,6.12,1.52*wide,1.32,1.31,0,20,7)
+      oval('#dad1ca',x,y,6.12,1.52*wide,1.32,1.31,0,20,7)
       oval('#392724',x,y+.03,7.36,.51,.5,.097,0,18,7)
-      oval(eyes,x,y+.04,7.405,.428,.431,.073,0,14,7)
-      oval('#241a1c',x,y+.06,7.45,.239,.242,.062,0,12,7)
-      oval('#fffbee',x-.15,y+.19,7.51,.088,.08,.036,0,9,7)
+      oval(eyes,x,y+.04,7.405,.435,.443,.073,0,14,7)
+      oval('#241a1c',x,y+.06,7.45,.246,.249,.062,0,12,7)
+      oval('#fffbee',x-.15,y+.19,7.51,.108,.091,.036,0,9,7)
       const lid=[[-1.28,-.04,7.43,.2],[-.61,.44,7.51,.76],[.24,.49,7.36,1],
         [.91,.32,7.02,.74],[1.41,.03,6.61,.12]]
       strand(tintFabric(hair,.54),lid.map(([u,v,z,w])=>[x+s*u*wide,y+v,z,w]),.078,12,5,6)

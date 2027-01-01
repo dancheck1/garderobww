@@ -9,10 +9,11 @@ in vec4 weave, sleeveMap;
 uniform mat4 modelViewMatrix, projectionMatrix;
 uniform mat3 normalMatrix;
 uniform float breath, bodyHeight;
+uniform vec4 baseLight;
 out vec3 N, P, dye;
 out vec4 fabric;
 flat out int kind, panelId;
-out float garmentZ;
+out float garmentZ, panelLight;
 out vec4 sleeveUV;
 void main(){
   vec3 point=position;
@@ -31,6 +32,17 @@ void main(){
   panelId=int(color.w+.5)/8;
   garmentZ=position.z;
   sleeveUV=sleeveMap;
+  panelLight=1.;
+  float luminance=panelId==1?baseLight.x:panelId==2?baseLight.y:panelId==3?baseLight.z:baseLight.w;
+  if(panelId>0&&luminance>.005){
+    float value=dot(dye,vec3(.299,.587,.114))/luminance;
+    panelLight=clamp(value*value,.27,1.22);
+  }
+  if(kind==6&&weave.z>.5){
+    vec3 radial=vec3(position.x,position.y-bodyHeight+11.,position.z);
+    float crown=smoothstep(-7.,.5,radial.y);
+    N=normalize(mix(N,normalize(normalMatrix*radial),crown*(weave.z==3.?.86:.33)));
+  }
 }`
 
 export const wardrobeFragment = `#version 300 es
@@ -45,7 +57,7 @@ uniform float detail, lighting;
 in vec3 N, P, dye;
 in vec4 fabric;
 flat in int kind, panelId;
-in float garmentZ;
+in float garmentZ, panelLight;
 in vec4 sleeveUV;
 out vec4 pixel;
 
@@ -64,8 +76,8 @@ void main(){
   vec3 albedo=dye*dye;
   bool cloth=kind>0&&kind<=4;
   bool skin=kind==5;
-  float rough=skin?.56:kind==7?.32:.77;
-  float spec=skin?.34:kind==7?1.12:.45;
+  float rough=skin?.65:kind==7?.32:.77;
+  float spec=skin?.29:kind==7?1.12:.45;
   float sheen=0.;
   float tile=kind==3?24.:kind==2?35.:kind==4?54.:32.;
   vec2 st=fabric.xy/tile;
@@ -73,7 +85,7 @@ void main(){
   vec2 sx=dFdx(st),sy=dFdy(st);
   if(cloth){
     float sleeve=sleeveUV.x;
-    float shoulder=smoothstep(.33,.56,abs(sleeve));
+    float shoulder=smoothstep(.38,.54,abs(sleeve));
     float weaveLight=1.;
     if(detail>0.){
       vec4 f=textureGrad(swatches,vec3(st,float(kind-1)),sx,sy);
@@ -106,8 +118,8 @@ void main(){
       float rightArm=step(0.,sleeve*(1.-2.*rear));
       vec4 ground=photoDye[face*3];
       vec4 cuff=photoDye[face*3+1+int(rightArm)];
-      vec3 base=mix(albedo,ground.rgb*ground.rgb,ground.a*tune.y);
-      vec3 armBase=mix(base,cuff.rgb*cuff.rgb,cuff.a*tune.z*tune.y);
+      vec3 base=mix(albedo,ground.rgb*ground.rgb*panelLight,ground.a*tune.y);
+      vec3 armBase=mix(base,cuff.rgb*cuff.rgb*panelLight,cuff.a*tune.z*tune.y);
       albedo=mix(base,armBase,shoulder);
       // A 512px tile contains a central 352px panel and two 80px strips.
       // Sleeves stay in place when the chest logo is moved.
@@ -119,7 +131,7 @@ void main(){
       float blend=arm?smoothstep(.5,.8,shoulder)*tune.z:1.-smoothstep(.15,.5,shoulder);
       float sideFade=smoothstep(.04,arm?.81:3.3,abs(depth));
       if(abs(fabric.z)>2.5)blend=0.;
-      albedo=mix(albedo,panel.rgb*panel.rgb,panel.a*sideFade*blend*tune.y*.94);
+      albedo=mix(albedo,panel.rgb*panel.rgb*panelLight,panel.a*sideFade*blend*tune.y*.94);
     }
     albedo*=weaveLight;
     // A recessed hem with two rows of thread. Fade detail at distance to
@@ -136,15 +148,20 @@ void main(){
   if(kind==6){
     if(fabric.z>.5){
       vec2 lock=texture(groom,vec3(fabric.xy,fabric.z-1.)).rg;
-      if(lock.g<(fabric.z==3.?.52:.35))discard;
-      albedo*=clamp(lock.r*2.,.28,1.52)*(.72+.28*lock.g);
-      if(fabric.z==3.)n=normalize(n+vec3(0.,.12,.52));
+      bool curls=fabric.z==3.;
+      if(lock.g<(curls?.51:.38))discard;
+      float fibre=clamp(lock.r*2.,.33,1.68);
+      float fine=1.-smoothstep(.001,.013,fwidth(fabric.x));
+      float strand=sin(741.*fabric.x+6.*sin(fabric.y*13.));
+      albedo*=mix(1.,fibre,curls?.58:.93)*(.80+.20*lock.g);
+      albedo*=1.+.082*fine*strand;
+      if(curls)n=normalize(n+vec3(0.,.08,.22));
     }else{
       albedo*=1.+sin(fabric.x*456.+fabric.y*7.5)*.045;
     }
-    rough=.59;
-    spec=.44;
-    sheen=.051;
+    rough=.67;
+    spec=.27;
+    sheen=.034;
   }
   bool day=lighting==1., evening=lighting==2.;
   vec3 left=normalize(day?vec3(.76,.49,.82):evening?vec3(-.92,.34,.61):vec3(-.69,.86,.63));
