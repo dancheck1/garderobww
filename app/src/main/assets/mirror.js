@@ -1,3 +1,4 @@
+import { printWidth, printHeight, sleeveWidth, printLayout, paintSleeve, photoColours } from './transfer.js'
 import { binary } from './resources.js'
 import { loadImage } from './storage.js'
 import { makeFigure } from './figure.js'
@@ -22,13 +23,20 @@ export function mirrorView(surface, report) {
   let person,clothes,active,request=0,drag,pending
   const label=surface.querySelector('.fitDegree output')
   const host=surface.querySelector('.fitCanvas')
-  const adjust=Array(16).fill(0)
+  const adjust=Array(16).fill(0),tune=Array(24).fill(0)
+  const dyeSet=Array(24*4).fill(0)
+  const defaultPlacement=()=>[100,0,100,0,0,100,100,0,100,100]
   const placements=new Map()
   function updatePlacement(){
     places.forEach((slot,i)=>{
       const row=clothes[slot]
-      const shift=placements.get(row?.id||slot)||[100,0,100,0]
-      shift.forEach((v,j)=>{adjust[4*i+j]=v/100})
+      const shift=placements.get(row?.id||row?.photoKey||slot)||defaultPlacement()
+      for(let j=0;j<4;j++)adjust[4*i+j]=shift[j]/100
+      for(let j=0;j<6;j++){
+        const side=j>=3?!row?.backCut:!(row?.cut&&row.view==='cut')
+        const index=side?(j+3)%6:j
+        tune[6*i+j]=shift[4+index]/100
+      }
     })
   }
   const quality=fittingQuality({cores:navigator.hardwareConcurrency,memory:navigator.deviceMemory,ratio:devicePixelRatio})
@@ -53,7 +61,8 @@ export function mirrorView(surface, report) {
         const g=makeFigure(person,clothes,active,level)
         const geometry=new O.Geometry(gl,{
           position:{size:3,data:g.position},normal:{size:3,data:g.normal},
-          color:{size:4,data:g.color},weave:{size:4,data:g.weave},index:{data:g.index}
+          color:{size:4,data:g.color},weave:{size:4,data:g.weave},
+          sleeveMap:{size:4,type:gl.SHORT,normalized:true,data:g.sleeveMap},index:{data:g.index}
         })
         model?.geometry.remove()
         model=new O.Mesh(gl,{geometry,program,frustumCulled:false})
@@ -140,7 +149,7 @@ export function mirrorView(surface, report) {
       artwork=new O.Texture(gl,{generateMipmaps:false,minFilter:gl.LINEAR})
       program=new O.Program(gl,{vertex:wardrobeVertex,fragment:wardrobeFragment,cullFace:null,
         uniforms:{breath:{value:0},bodyHeight:{value:180},lighting:{value:0},
-          swatches:{value:swatches},groom:{value:groom},artwork:{value:artwork},photoFit:{value:adjust},detail:{value:1}}})
+          swatches:{value:swatches},groom:{value:groom},artwork:{value:artwork},photoFit:{value:adjust},photoTune:{value:tune},photoDye:{value:dyeSet},detail:{value:1}}})
       if(!gl.getProgramParameter(program.program,gl.LINK_STATUS))throw Error('WebGL shader')
       resize.observe(host)
       if(pending)update(...pending)
@@ -163,47 +172,43 @@ export function mirrorView(surface, report) {
     return a&&places.every(k=>['id','cut','backCut','stripe'].every(field=>a[k]?.[field]===b[k]?.[field]))
   }
   async function printPanel(panels,ticket){
-    const canvas=document.createElement('canvas'),W=352,H=416
-    canvas.width=W*2
+    const canvas=document.createElement('canvas'),W=printWidth,H=printHeight,S=sleeveWidth
+    const stride=W+2*S
+    canvas.width=stride*2
     canvas.height=H*4
     const ctx=canvas.getContext('2d')
     const valid=()=>ticket===request&&!closed
     const tile=document.createElement('canvas')
     tile.width=W;tile.height=H
     const brush=tile.getContext('2d',{willReadFrequently:true})
-    // Estimate the width of the body of the garment from median scanlines
-    // below the armpits. Ignore transparent padding and detached sleeve tips.
-    function cropPanel(im,slot){
+    const pigments=new Float32Array(dyeSet.length)
+    function transferPhoto(im,slot,side,i){
       brush.clearRect(0,0,W,H)
       brush.drawImage(im,0,0,W,H)
-      const rgba=brush.getImageData(0,0,W,H).data
-      const opaque=(x,y)=>rgba[4*(y*W+x)+3]>85
-      let minX=W,maxX=0,minY=H,maxY=0
-      for(let y=0;y<H;y+=2)for(let x=0;x<W;x+=2)if(opaque(x,y)){
-        minX=Math.min(minX,x);maxX=Math.max(maxX,x)
-        minY=Math.min(minY,y);maxY=Math.max(maxY,y)
+      const raster=brush.getImageData(0,0,W,H)
+      const layout=printLayout(raster.data,slot)
+      const {body,sleeves,masked}=layout
+      const colours=photoColours(raster.data,layout)
+      pigments.set(colours,12*(2*i+side))
+      if(!panels[slot][side?'cut':'backCut']){
+        // Continue just the base colours around the seam. Never mirror a logo.
+        const other=12*(2*i+1-side)
+        pigments.set(colours.slice(0,4),other)
+        pigments.set(colours.slice(8),other+4)
+        pigments.set(colours.slice(4,8),other+8)
       }
-      if(maxX-minX<8||maxY-minY<8)throw Error('Empty print')
-      const w=maxX-minX,h=maxY-minY,left=[],right=[]
-      if(slot!=='bottom'){
-        for(let i=0;i<15;i++){
-          const y=Math.round(minY+h*(.43+.026*i))
-          const x=Math.round((minX+maxX)/2)
-          let a=x,b=x
-          while(a>minX&&opaque(a-1,y))a--
-          while(b<maxX&&opaque(b+1,y))b++
-          if(b-a>w*.38){left.push(a);right.push(b)}
-        }
-        if(left.length>6){
-          const median=xs=>xs.sort((a,b)=>a-b)[Math.floor(xs.length/2)]
-          minX=median(left);maxX=median(right)
-        }
+      const origin=side*stride
+      paintSleeve(ctx,raster.data,sleeves[0],origin,i*H)
+      paintSleeve(ctx,raster.data,sleeves[1],origin+W+S,i*H)
+      if(masked){
+        const cut=document.createElement('canvas')
+        cut.width=W;cut.height=H
+        cut.getContext('2d').putImageData(raster,0,0)
+        im=cut
       }
-      // Contain the print on the chest, with less distortion at the side seams.
-      const opaqueFrame=slot!=='bottom'&&minX<4&&maxX>=W-4&&minY<4&&maxY>=H-4
-      const xpad=(opaqueFrame?.205:.043)*(maxX-minX),ypad=(opaqueFrame?.069:.035)*h
-      return [(minX+xpad)/W*im.width,(minY+ypad)/H*im.height,
-        (maxX-minX-2*xpad)/W*im.width,(h-2*ypad)/H*im.height]
+      const [x,y,w,h]=body
+      brush.clearRect(0,0,W,H)
+      brush.drawImage(im,x*im.width/W,y*im.height/H,w*im.width/W,h*im.height/H,0,0,W,H)
     }
     for(const [i,slot] of places.entries()){
       const row=panels[slot]
@@ -217,9 +222,7 @@ export function mirrorView(surface, report) {
             if(!valid())return
             await im.decode()
             if(!valid())return
-            const box=cropPanel(im,slot)
-            brush.clearRect(0,0,W,H)
-            brush.drawImage(im,...box,0,0,W,H)
+            transferPhoto(im,slot,side,i)
           }else{
             brush.clearRect(0,0,W,H)
             brush.fillStyle='#ffffff88'
@@ -234,7 +237,7 @@ export function mirrorView(surface, report) {
             brush.fillRect(0,0,W,H)
           }
           brush.restore()
-          ctx.drawImage(tile,side*W,i*H)
+          ctx.drawImage(tile,side*stride+S,i*H)
         }catch(e){
           if(!valid())return
           report(side?'Не удалось прочитать фото спинки.':'Не удалось прочитать принт спереди.')
@@ -243,6 +246,7 @@ export function mirrorView(surface, report) {
     }
     if(!valid())return
     artwork.width=canvas.width;artwork.height=canvas.height
+    pigments.forEach((value,i)=>{dyeSet[i]=value})
     artwork.image=canvas
     artwork.needsUpdate=true
     queue()
@@ -261,6 +265,7 @@ export function mirrorView(surface, report) {
     if(!unchanged(active,source)){
       active=source
       const ticket=++request
+      dyeSet.fill(0)
       artwork.image=new Uint8Array(4)
       artwork.width=artwork.height=1
       artwork.needsUpdate=true
@@ -291,7 +296,7 @@ export function mirrorView(surface, report) {
   init()
   return {
     update,
-    placement(id){return placements.get(id)||[100,0,100,0]},
+    placement(id){return placements.get(id)||defaultPlacement()},
     align(id,index,value){
       const params=this.placement(id)
       params[index]=value

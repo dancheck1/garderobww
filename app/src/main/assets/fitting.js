@@ -1,5 +1,6 @@
 import { styles, drawing } from './art.js'
 import { esc, icon } from './controls.js'
+import { exampleJersey } from './transfer.js'
 import { mirrorView } from './mirror.js'
 
 const fitSlots = {
@@ -113,13 +114,17 @@ export function openFitting(wardrobe, picked, art, localPanel) {
   if(localPanel)presets.push({title:'Фото',items:structuredClone(presets[0].items.slice(0,3))})
   const presetOrder=presets.map((_,i)=>i)
   if(localPanel)presetOrder.unshift(presetOrder.pop())
+  const jerseyIndex=presets.length
+  const jersey={...presets[0].items[0],name:'Джерси',color:'#193050',photoKey:'jersey'}
+  presets.push({title:'Принт',items:[jersey,{...presets[0].items[1],color:'#5d7087'},presets[0].items[2]]})
+  presetOrder.splice(1,0,jerseyIndex)
   const samples=presets.flatMap((s)=>s.items)
   const dyes=['#f5eee2','#343341','#5876a1','#96babe','#496953','#9b6b50','#be4e42','#e2a04b','#b89acc']
   const supported=picked.filter(fitSlot)
-  let sample=picked.length || rows.length ? -1 : localPanel ? presets.length-1 : 0
+  let sample=picked.length || rows.length ? -1 : localPanel ? jerseyIndex-1 : 0
   let chosen=fitOutfit(picked.length ? supported : rows.length ? starter(rows) : presets[sample].items)
   let slot=fitSlot(supported[0] || rows[0] || presets[0].items[0])
-  let cuts={}
+  let cuts={},alterations={}
   let page='outfit', zoom=0, rear=false, print=true, values=fitSettings(), timer
   function starter(items) {
     const unique=new Map()
@@ -171,6 +176,9 @@ export function openFitting(wardrobe, picked, art, localPanel) {
     for(const [key,cut] of Object.entries(cuts)){
       if(styled[key])styled[key]={...styled[key],fitPreview:cut}
     }
+    for(const [key,edits] of Object.entries(alterations)){
+      if(styled[key])styled[key]={...styled[key],...edits}
+    }
     viewer.update(fitProfile(values),styled,print && canPrint())
   }
   function focus(level) {
@@ -215,13 +223,31 @@ export function openFitting(wardrobe, picked, art, localPanel) {
 
   function placement(row){
     if(!row||!print||(!row.backCut&&!(row.cut&&row.view==='cut')))return ''
-    const values=viewer.placement(row.id||slot)
+    const values=viewer.placement(row.id||row.photoKey||slot)
     const side=(rear&&row.backCut)||!(row.cut&&row.view==='cut') ? 2:0
+    const offset=side?7:4
+    const fields=[['Масштаб',75,160,side],['По высоте',-25,25,side+1],
+      ['По горизонтали',-35,35,offset],['Видимость фото',0,100,offset+1]]
+    if(slot!=='bottom'&&row.style!=='tank')fields.push(['Рисунок на рукавах',0,100,offset+2])
     return '<details class="fitAdjust"><summary>Подогнать принт '+(side?'сзади':'спереди')+'</summary>'+
-      [['Масштаб',75,160],['По высоте',-25,25]].map(([label,min,max],i)=>
-        '<label class="fitSlider">'+label+'<output>'+values[side+i]+'%</output>'+
-        '<input type="range" min="'+min+'" max="'+max+'" data-align="'+(side+i)+'" value="'+values[side+i]+'"></label>').join('')+
-      '<p>Только для этой примерки. Стороны настраиваются отдельно.</p></details>'
+      fields.map(([label,min,max,i])=>
+        '<label class="fitSlider">'+label+'<output>'+values[i]+'%</output>'+
+        '<input type="range" min="'+min+'" max="'+max+'" data-align="'+i+'" value="'+values[i]+'"></label>').join('')+
+      (fields.length===5?'<p>Рукава переносятся отдельно, если на фото различим их контур. Лучше разложить их в стороны.</p>':'')+
+      button('restorePrint:'+side,'Сбросить эту сторону','fitReset')+'</details>'
+  }
+  function tailor(row){
+    if(!row||!['top','outer','mid'].includes(slot))return ''
+    const visible=slot===(chosen.outer?'outer':chosen.mid?'mid':'top')
+    const fields=[[row.style==='dress'?'Длина платья':'Длина вещи','hemPreview',-4,7]]
+    if(visible&&row.style!=='tank')fields.push(['Длина рукавов','sleevePreview',-4,5])
+    return '<details class="fitTailor"><summary>Подогнать длину</summary>'+
+      fields.map(([label,key,min,max])=>{
+        const value=alterations[slot]?.[key]||0
+        return `<label class="fitSlider">${label}<output>${value} см</output>
+          <input type="range" min="${min}" max="${max}" data-alter="${key}" value="${value}"></label>`
+      }).join('')+'<p>Примерное изменение на модели. Настройки действуют до смены вещи или закрытия примерки.</p>'+
+      button('restoreLength','Вернуть исходную длину','fitReset')+'</details>'
   }
   function clothing() {
     const active=chosen[slot]
@@ -256,6 +282,7 @@ export function openFitting(wardrobe, picked, art, localPanel) {
       ${['top','mid','bottom','outer'].includes(slot)&&(active||base)&&!(slot==='bottom'&&chosen.top?.style==='dress') ?
         '<div class="fitCut"><b>Посадка</b>'+['Общая','Slim','Regular','Oversize'].map((v,n)=>
           button('ease:'+n,v,'',n===0?cuts[slot]==null:cuts[slot]===n-2)).join('')+'</div>':''}
+      ${tailor(active||base)}
       ${(slot==='outer'&&chosen.outer||slot==='mid'&&['shirt','cardigan'].includes(chosen.mid?.style)&&!chosen.outer)?rowOf('fastening','Застёжка'):''}
       ${slot==='mid'&&!pool.length&&!extra?'<p>Добавьте в шкаф кардиган, рубашку, свитер, худи или свитшот для второго слоя.</p>':''}
       ${active && !active.id ? '<div class="fitSwatches fitFabric">'+dyes.map((c,i)=>
@@ -304,10 +331,17 @@ export function openFitting(wardrobe, picked, art, localPanel) {
     if(range.dataset.align!==undefined){
       const i=+range.dataset.align
       range.previousElementSibling.value=range.value+'%'
-      viewer.align(chosen[slot].id||slot,i,+range.value)
+      viewer.align(chosen[slot].id||chosen[slot].photoKey||slot,i,+range.value)
       viewer.turn(0)
-      rear=i>=2
+      rear=i===2||i===3||i>=7
       if(rear)viewer.turn(180)
+      return
+    }
+    if(range.dataset.alter){
+      const params=alterations[slot]??={}
+      params[range.dataset.alter]=+range.value
+      range.previousElementSibling.value=range.value+' см'
+      redraw()
       return
     }
     if (!key) return
@@ -364,7 +398,14 @@ export function openFitting(wardrobe, picked, art, localPanel) {
         return
       case 'sample':
         sample=Number(id)
-        cuts={}
+        if(sample===jerseyIndex){
+          if(!jersey.cut&&!jersey.backCut){
+            jersey.cut=exampleJersey(false);jersey.backCut=exampleJersey(true)
+            jersey.view='cut'
+          }
+          print=true;rear=false;viewer.turn(0)
+        }
+        cuts={};alterations={}
         chosen=fitOutfit(presets[sample].items)
         slot='top'
         focus(0)
@@ -379,11 +420,27 @@ export function openFitting(wardrobe, picked, art, localPanel) {
         if(slot==='top'&&row.style==='dress')delete chosen.bottom
         if(slot==='bottom'&&chosen.top?.style==='dress')delete chosen.top
         chosen[slot]=row
+        delete alterations[slot]
         delete cuts[slot]
         sample=-1
         break
       }
+      case 'restorePrint': {
+        const key=chosen[slot].id||chosen[slot].photoKey||slot
+        const base=+id?7:4
+        for(const [i,n] of [[+id,100],[+id+1,0],[base,0],[base+1,100],[base+2,100]])viewer.align(key,i,n)
+        show(true)
+        el('.fitAdjust').open=true
+        return
+      }
+      case 'restoreLength':
+        delete alterations[slot]
+        show(true)
+        el('.fitTailor').open=true
+        redraw()
+        return
       case 'remove':
+        delete alterations[slot]
         delete chosen[slot]
         delete cuts[slot]
         if (slot==='bottom' && chosen.top?.style==='dress') delete chosen.top
@@ -414,7 +471,7 @@ export function openFitting(wardrobe, picked, art, localPanel) {
         break
       }
       case 'reset':
-        if(page==='body')cuts={}
+        if(page==='body'){cuts={};alterations={}}
         for (const k of page==='scene'?['light','pose','motion']:page==='face'?['skin','eyes','hair','cut','glasses','face','headModel']:['fit','fastening','quality',...Object.keys(fitRanges)])
           values[k]=fitDefaults[k]
         remember()

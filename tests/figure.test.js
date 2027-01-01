@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { installAvatar } from '../app/src/main/assets/avatar.js'
+import { printWidth, printHeight, printLayout, photoColours } from '../app/src/main/assets/transfer.js'
 import { fittingQuality } from '../app/src/main/assets/studio-light.js'
 import { styles } from '../app/src/main/assets/art.js'
 import { item } from '../app/src/main/assets/model.js'
@@ -79,6 +80,7 @@ test('Геометрия всех фасонов, обеих туфель и к�
       assert.equal(position.length,normal.length)
       assert.equal(position.length/3,color.length/4)
       assert.equal(color.length,weave.length)
+      assert.equal(color.length,g.sleeveMap.length)
       assert.ok(index.every(id=>id<position.length/3),style)
       assert.ok(index.length/3<[35000,62000,70000][level],style+' '+level+': '+index.length/3)
       const sides=new Set()
@@ -136,6 +138,59 @@ test('Развёртки четырёх слоёв разделены, у пла
   }
   verify({...fitBasics,mid:item('cardigan'),outer:item('coat')},[1,2,3,4])
   verify({...fitBasics,top:item('dress')},[1])
+})
+
+test('Развёртка отделяет расправленные и опущенные рукава, сохраняет их цвета',()=>{
+  const W=printWidth,H=printHeight
+  const pixels=new Uint8ClampedArray(W*H*4)
+  function box(x0,y0,w,h,rgba){
+    for(let y=y0;y<y0+h;y++)for(let x=x0;x<x0+w;x++)pixels.set(rgba,4*(x+y*W))
+  }
+  assert.throws(()=>printLayout(pixels,'top'),/Empty/)
+  for(const hanging of [true,false]){
+    box(0,0,W,H,[250,250,250,hanging?0:255])
+    box(80,24,192,370,[22,66,154,255])
+    box(10,32,hanging?54:70,hanging?322:91,[200,28,12,255])
+    box(hanging?288:272,32,hanging?54:70,hanging?322:91,[11,176,27,255])
+    box(155,133,35,50,[250,250,250,255])
+    const layout=printLayout(pixels,'top')
+    assert.equal(layout.masked,!hanging)
+    assert.equal(pixels[(150*W+164)*4+3],255,'Светлый значок внутри одежды сохранён')
+    assert.ok(layout.sleeves.every(lines=>lines.length>60))
+    assert.ok(layout.body[2]>169&&layout.body[2]<194)
+    const dye=photoColours(pixels,layout)
+    assert.ok(dye[2]>.5&&dye[4]>.7&&dye[9]>.6)
+    assert.deepEqual(printLayout(pixels,'bottom').sleeves,[null,null])
+  }
+  box(0,0,W,H,[20,10,60,255])
+  const logo=printLayout(pixels,'top')
+  assert.equal(logo.opaque,true)
+  assert.ok(photoColours(pixels,logo).every(v=>v===0))
+})
+
+test('Посадка меняет длину, сохраняет принт и оставляет только наружные рукава',()=>{
+  const p=fitProfile(fitSettings({pose:1}))
+  for(const style of ['tee','polo','knit','dress','shirt','hoodie']){
+    const make=extras=>makeFigure(p,{...fitBasics,top:{...item(style),...extras}},true,1)
+    const a=make({}),b=make({hemPreview:6,sleevePreview:4})
+    function hem(g,arm){
+      let min=Infinity
+      for(let j=0;j<g.position.length/3;j++){
+        if((g.color[4*j+3]>>3)!==1||(Math.abs(g.sleeveMap[4*j])>23000)!==arm)continue
+        min=Math.min(min,g.position[3*j+1])
+      }
+      return min
+    }
+    assert.ok(hem(a,false)>hem(b,false)+4,style+' hem')
+    assert.ok(hem(a,true)>hem(b,true)+2,style+' cuff')
+  }
+  const dressed=makeFigure(p,{...fitBasics,mid:item('shirt'),outer:item('coat')},true)
+  const sides=new Set()
+  for(let i=0;i<dressed.sleeveMap.length;i+=4)if(dressed.sleeveMap[i]){
+    assert.equal(dressed.color[i+3]>>3,3)
+    sides.add(Math.sign(dressed.sleeveMap[i]))
+  }
+  assert.deepEqual([...sides].sort(),[-1,1])
 })
 
 test('Автографика снижает нагрузку при медленном вращении, учитывает паузы и ручной выбор',()=>{

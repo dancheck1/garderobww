@@ -105,8 +105,9 @@ export function shirtPattern(mesh,person,row,fit,panel,kind,reach){
   const ease=fit>0?3.12*fit:1.32*fit,shoulder=person.shoulders/100
   const depth=person.depth/100,hip=person.hips/100
   const lower=name==='tee'?94.5:name==='polo'?84.7:88.7
-  const length=88-fit*3.2
+  const length=88-fit*3.2-(row.hemPreview||0)
   emitPattern(mesh,name,(x,y,z,arm,ao)=>{
+    arm=satFit(arm)
     const s=Math.sign(x),w=Math.abs(x)
     const chest=satFit((y-111)/15),waist=satFit((y-96)/20),neck=satFit((y-137)/10)
     const mid=satFit((y-lower)/(148-lower))
@@ -128,7 +129,7 @@ export function shirtPattern(mesh,person,row,fit,panel,kind,reach){
     const armX=midX+(reach-26.25)*(1-upper)+(18.4*(shoulder-1)+ease*.46)*upper
     const armZ=y>113?-2+(y-113)*.048:Math.min(6,-2+(113-y)*.262)
     const sleeve=person.arms/100+.105+ease*.057
-    const sleeveY=y-(long?1.7*fit:2+3.4*fit)*satFit((140-y)/12)
+    const sleeveY=y-((long?1.7*fit:2+3.4*fit)+(row.sleevePreview||0))*satFit((140-y)/12)
     const tx=X*(1-arm)+s*(armX+(w-midX)*sleeve)*arm
     const ty=(y+(length-lower)*(1-mid))*(1-arm)+sleeveY*arm
     // Ease the hem around the waistband in garment space. The same
@@ -143,9 +144,16 @@ export function shirtPattern(mesh,person,row,fit,panel,kind,reach){
     const wrinkle=fold*(1-arm)*(.84+.21*fit)
     const hemSeam=gaussFit((y-lower-1.6)/1.07)*.19*(1-arm)
     const shade=ao*(1+.22*wrinkle-hemSeam-.18*gaussFit((y-143)/5)*gaussFit(w/9))
+    // Independent UV charts overlap at the shoulder. The rig weight
+    // provides a smooth seam even for the coarse T-shirt shoulder mesh.
+    const base=long?86:name==='tee'?126.8+(w-19)*.28:116
+    const t=satFit((y-base)/(145-base))
+    const half=long?3+2.7*t:5.8
+    const center=long?midX-.68:midX-1.42
+    const outside=satFit(.5+(w-center)/(2*half))
     const printX=x/(17.3-2.55*gaussFit((y-114)/11))
     return mesh.vertex(tx,ty,tz+Math.sign(tz)*wrinkle,row.color,shade,x,y,kind+8*panel,
-      printX*(1-arm)+s*1.11*arm,mid)
+      printX,mid,s*arm,outside,t,z-armZ)
   })
   return true
 }

@@ -19,7 +19,7 @@ export function tintFabric(c,k) {
 }
 
 export function figureMesh(person,level=1) {
-  const pos=[],rgb=[],tex=[],ids=[],seams=[]
+  const pos=[],rgb=[],tex=[],ids=[],seams=[],arms=[]
   let surface=0
   const {height}=person
   const legShift=(person.legs-100)*.70
@@ -28,7 +28,7 @@ export function figureMesh(person,level=1) {
   function projectY(y) {
     return y+(height-180)*satFit((y-10)/140)+legShift*satFit((y-13)/73)*satFit((145-y)/50)
   }
-  function vertex(x,y,z,c,light=1,u=0,v=0,kind=surface,p=0,q=0) {
+  function vertex(x,y,z,c,light=1,u=0,v=0,kind=surface,p=0,q=0,arm=0,outside=0,length=0,localZ=0) {
     const colour=fabricRGB(c)
     const shade=Math.sqrt(Math.max(.01,light))
     // Deform the assembled outfit together, including seams and accessories.
@@ -40,6 +40,7 @@ export function figureMesh(person,level=1) {
       z+(relaxed?.118*x*hip+.83*satFit((y-140)/22):0))
     rgb.push(colour[0]*shade,colour[1]*shade,colour[2]*shade,kind)
     tex.push(u,v,p,q)
+    arms.push(arm*32767,outside*32767,length*32767,localZ*1024)
     return pos.length/3-1
   }
   function link(start,rows,cols,wrap=false) {
@@ -121,7 +122,9 @@ export function figureMesh(person,level=1) {
           px=(leg+side)*.5*(1-t)+x/(2*w)*t
         }
         const py=options.panelV ? options.panelV(v) : v
-        vertex(x,y+dy,z,colour,shade*occlusion,u*perimeter,y,kind+8*Number(print),px,py)
+        const arm=options.sleeve||0
+        vertex(x,y+dy,z,colour,shade*occlusion,u*perimeter,y,kind+8*Number(print),options.trim?3:px,py,
+          arm,.5+.49*arm*side,py,arm?z-cz:0)
       }
       if(!gap) seams.push(pos.length/3-n-1,pos.length/3-1)
     }
@@ -206,7 +209,7 @@ export function figureMesh(person,level=1) {
       else {normal[i]/=d;normal[i+1]/=d;normal[i+2]/=d}
     }
     return {
-      position:new Float32Array(pos),normal,color:new Float32Array(rgb),weave:new Float32Array(tex),
+      position:new Float32Array(pos),normal,color:new Float32Array(rgb),weave:new Float32Array(tex),sleeveMap:new Int16Array(arms),
       index:pos.length/3>65535 ? new Uint32Array(ids) : new Uint16Array(ids),
     }
   }
