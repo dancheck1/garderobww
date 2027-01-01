@@ -1,20 +1,23 @@
 import { binary } from './resources.js'
 import { loadImage } from './storage.js'
 import { makeFigure } from './figure.js'
+import { installAvatar } from './avatar.js'
 import { wardrobeVertex, wardrobeFragment, fittingQuality } from './studio-light.js'
 
 let studioRuntime, mirrorRenderer
 async function getStudio(){
-  const [code,cloth]=await Promise.all([binary('ogl.js'),binary('cloth.bin')])
+  const [code,cloth,avatar,groom]=await Promise.all(['ogl.js','cloth.bin','avatar.bin','groom.bin'].map(binary))
+  installAvatar(avatar)
   const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}))
-  try{return {O:await import(url),cloth:new Uint8Array(cloth)}}
+  try{return {O:await import(url),cloth:new Uint8Array(cloth),groom:new Uint8Array(groom)}}
   finally{URL.revokeObjectURL(url)}
 }
 
 // Share only the WebGL context across visits. A disposed mirror keeps neither
-// wardrobe data nor photo textures. All draws are requested by an interaction.
+// wardrobe data nor photo textures. Motion is opt-in and pauses offscreen.
 export function mirrorView(surface, report) {
-  let O,renderer,gl,camera,model,program,swatches,artwork
+  let O,renderer,gl,camera,model,program,swatches,groom,artwork
+  let animation=0,turning=false
   let angle=-16,zoom=0,frame=0,dirty=true,sizeChanged=true,closed=false
   let person,clothes,active,request=0,drag,pending
   const label=surface.querySelector('.fitDegree output')
@@ -40,9 +43,11 @@ export function mirrorView(surface, report) {
   const resize=new ResizeObserver(()=>{sizeChanged=true;queue()})
   function draw(time){
     frame=0
+    clearTimeout(animation)
     if(closed||!person||document.hidden||surface.classList.contains('noMirror'))return
     try {
-      if(!dirty&&!sizeChanged && quality.frame(time))dirty=sizeChanged=true
+      if(turning&&!dirty&&!sizeChanged&&quality.frame(time))dirty=sizeChanged=true
+      turning=false
       const level=quality.get()
       if(dirty) {
         const g=makeFigure(person,clothes,active,level)
@@ -84,9 +89,13 @@ export function mirrorView(surface, report) {
       shade.style.top=base+'px'
       shade.style.width=(host.clientHeight*81/span)+'px'
       shade.style.transform='translate(-50%,-50%) scaleX('+(.74+.26*Math.abs(Math.cos(model.rotation.y)))+')'
+      program.uniforms.breath.value=person.motion?Math.sin(time*.00147):0
+      program.uniforms.bodyHeight.value=height
+      program.uniforms.lighting.value=person.light
       renderer.render({scene:model,camera,sort:false,frustumCull:false})
       if(!gl.canvas.isConnected)host.replaceChildren(gl.canvas)
       surface.dataset.engine='ogl'
+      if(person.motion)animation=setTimeout(queue,level?42:66)
     }catch(error){console.warn('Примерка',error);unavailable()}
   }
   function lost(e){
@@ -104,6 +113,7 @@ export function mirrorView(surface, report) {
       program.remove()
     }
     if(swatches)gl.deleteTexture(swatches.texture)
+    if(groom)gl.deleteTexture(groom.texture)
     if(artwork)gl.deleteTexture(artwork.texture)
     program=undefined;model=undefined
   }
@@ -125,9 +135,12 @@ export function mirrorView(surface, report) {
       camera=new O.Camera(gl)
       swatches=new O.Texture(gl,{target:gl.TEXTURE_2D_ARRAY,internalFormat:gl.RGBA8,width:320,height:320,length:4,
         image:data.cloth,flipY:false,wrapS:gl.REPEAT,wrapT:gl.REPEAT,generateMipmaps:true,minFilter:gl.LINEAR_MIPMAP_LINEAR})
+      groom=new O.Texture(gl,{target:gl.TEXTURE_2D_ARRAY,internalFormat:gl.RG8,format:gl.RG,width:256,height:256,length:6,
+        image:data.groom,flipY:false,generateMipmaps:true,minFilter:gl.LINEAR_MIPMAP_LINEAR})
       artwork=new O.Texture(gl,{generateMipmaps:false,minFilter:gl.LINEAR})
       program=new O.Program(gl,{vertex:wardrobeVertex,fragment:wardrobeFragment,cullFace:null,
-        uniforms:{swatches:{value:swatches},artwork:{value:artwork},photoFit:{value:adjust},detail:{value:1}}})
+        uniforms:{breath:{value:0},bodyHeight:{value:180},lighting:{value:0},
+          swatches:{value:swatches},groom:{value:groom},artwork:{value:artwork},photoFit:{value:adjust},detail:{value:1}}})
       if(!gl.getProgramParameter(program.program,gl.LINK_STATUS))throw Error('WebGL shader')
       resize.observe(host)
       if(pending)update(...pending)
@@ -240,6 +253,7 @@ export function mirrorView(surface, report) {
       quality.set(settings.quality)
       sizeChanged=true
     }
+    surface.dataset.light=settings.light
     person=settings;clothes=items;dirty=true
     updatePlacement()
     if(!program)return
@@ -263,11 +277,17 @@ export function mirrorView(surface, report) {
   }
   host.onpointermove=(e) => {
     if (!drag || !host.hasPointerCapture(e.pointerId)) return
+    turning=true
     angle=drag.angle+(e.clientX-drag.x)*320/host.clientWidth
     queue()
   }
   host.onlostpointercapture=()=>{ drag=null }
-  document.addEventListener('visibilitychange',queue)
+  function visibility(){
+    clearTimeout(animation)
+    quality.pause()
+    if(!document.hidden)queue()
+  }
+  document.addEventListener('visibilitychange',visibility)
   init()
   return {
     update,
@@ -279,14 +299,15 @@ export function mirrorView(surface, report) {
       updatePlacement()
       queue()
     },
-    turn(degrees) { angle=degrees===0 ? 0 : angle+degrees; queue() },
+    turn(degrees) { turning=true; angle=degrees===0 ? 0 : angle+degrees; queue() },
     focus(level) { zoom=level; surface.dataset.zoom=level; queue() },
     dispose() {
       closed=true
       request++
       cancelAnimationFrame(frame)
       resize.disconnect()
-      document.removeEventListener('visibilitychange',queue)
+      clearTimeout(animation)
+      document.removeEventListener('visibilitychange',visibility)
       cleanup()
     },
   }

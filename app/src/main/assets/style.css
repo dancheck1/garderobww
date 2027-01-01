@@ -2147,6 +2147,12 @@ header .fitLink { margin: 0; min-height: 40px; font-size: 13px; padding: 8px 11p
   background: radial-gradient(ellipse at 37% 27%, #fcfbf7, transparent 72%),
     linear-gradient(180deg,#d9d9db, #e1e0e0 66%,#d1d0d1 93%,#d8d7d9);
 }
+.fitStage[data-light="1"] {
+  background:radial-gradient(ellipse at 68% 32%,#fcffff,transparent 71%),linear-gradient(#c0d2df,#d5e0e9 74%,#b5c6d5);
+}
+.fitStage[data-light="2"] {
+  background:radial-gradient(ellipse at 28% 32%,#fff0d6,transparent 68%),linear-gradient(145deg,#debb98,#b99993 69%,#95818c);
+}
 .fitShadow {
   position:absolute;
   height: 7%;
@@ -2221,7 +2227,7 @@ header .fitLink { margin: 0; min-height: 40px; font-size: 13px; padding: 8px 11p
   padding: 13px 15px 0;
   isolation: isolate;
 }
-.fitTabs { display: grid; grid-template-columns: repeat(3,1fr); background:#f3f2f7; border-radius: 15px; padding: 4px; }
+.fitTabs { display: grid; grid-template-columns: repeat(4,1fr); background:#f3f2f7; border-radius: 15px; padding: 4px; }
 .fitTabs button { min-height: 36px; border-radius: 11px; color:#626174; font-size: 14px; }
 .fitTabs button[aria-pressed=true] { background: white; color:#312a49; box-shadow: 0 2px 8px #2c24491c; }
 .fitPanel { overflow: auto; padding: 13px 1px max(21px,env(safe-area-inset-bottom)); overscroll-behavior:contain; }
@@ -2272,6 +2278,11 @@ header .fitLink { margin: 0; min-height: 40px; font-size: 13px; padding: 8px 11p
 .fitAdjust { margin:9px 0; padding:10px 12px; background:#f6f5f9; border-radius:14px; }
 .fitAdjust summary { cursor:pointer; font-size:13px; font-weight:650; }
 .fitAdjust .fitSlider { margin-top:12px; }
+.fitCm>div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.fitCm label { font-size:12px; font-weight:600; }
+.fitCm input { width:100%; min-width:0; display:block; font-size:16px; padding:8px; margin-top:5px;
+  color:var(--ink); background:white; border:1px solid #dcd9e5; border-radius:10px; }
+.fitCm button { margin:13px 0 3px; width:100%; padding:11px; background:#393350; color:#fff; border-radius:12px; }
 .fitPrint+.fitPrint { margin-left:6px; }
 .fitPrint { margin-bottom:6px; }
 .fitRack .fitItem[aria-pressed=true][data-fit^="demo:"] { order:-1; }

@@ -18,6 +18,7 @@ const fitRanges={
   arms:['Объём рук',85,115,100,'%'],legs:['Длина ног',88,112,100,'%'],
 }
 const fitChoices={
+  light:['Студия','День','Вечер'],pose:['Свободно','Прямо'],motion:['Пауза','Дыхание'],
   headModel:['Классическая','MakeHuman'],face:['Овальное','Широкое','Узкое'],
   cut:['С пробором','Короткая','Кудри','Каре','Хвост','Волны'],
   glasses:['Без очков','В очках'], fit:['Slim','Regular','Oversize','По вещам'],
@@ -26,7 +27,7 @@ const fitChoices={
   hair:['#241d26','#4a3028','#764833','#b45c33','#d5a467','#eee1c6','#99959f'],
   eyes:['#57382b','#ac7042','#537b65','#5781ac','#83839b'],
 }
-const fitDefaults={height:180,shoulders:100,hips:100,depth:100,waist:100,chest:100,legs:100,arms:100,quality:0,fastening:0,fit:3,headModel:1,face:0,cut:0,glasses:0,skin:1,hair:1,eyes:0}
+const fitDefaults={pose:0,light:0,motion:0,height:180,shoulders:100,hips:100,depth:100,waist:100,chest:100,legs:100,arms:100,quality:0,fastening:0,fit:3,headModel:1,face:0,cut:0,glasses:0,skin:1,hair:1,eyes:0}
 
 export function fitSettings(source) {
   const values={...fitDefaults}
@@ -36,6 +37,30 @@ export function fitSettings(source) {
     if (Number.isInteger(n) && n>=min && n<=max) values[key]=n
   }
   return values
+}
+
+// Approximate centimetres on the base pattern. An inseam is a length,
+// so it follows projectY at the crotch instead of scaling like a girth.
+const measures={
+  height:['Рост',180], shoulders:['Ширина плеч',42], chest:['Обхват груди',96],
+  waist:['Обхват талии',82], hips:['Обхват бёдер',100], arms:['Обхват плеча',31],
+  legs:['Шаговый шов',81],
+}
+function measureBase(k,height){
+  return measures[k][1]+(k==='legs'?(height-180)*.51:0)
+}
+export function fitMeasures(current,input){
+  const values=fitSettings(current),limited=[]
+  for(const key of Object.keys(measures)){
+    const cm=input[key]
+    if(!Number.isFinite(cm)||cm<=0)continue
+    const base=measureBase(key,values.height)
+    const n=Math.round(key==='height'?cm:key==='legs'?100+(cm-base)/.7:100*cm/base)
+    const [,min,max]=fitRanges[key]
+    values[key]=Math.max(min,Math.min(max,n))
+    if(n!==values[key])limited.push(key)
+  }
+  return {values,limited}
 }
 
 export function fitProfile(p) {
@@ -124,7 +149,7 @@ export function openFitting(wardrobe, picked, art, localPanel) {
       <div class="fitReport" role="status"></div>
     </div>
     <div class="fitDock">
-      <div class="fitTabs">${[['outfit','Вещи'],['face','Лицо'],['body','Фигура']].map(([k,v])=>button('page:'+k,v,'',page===k)).join('')}</div>
+      <div class="fitTabs">${[['outfit','Вещи'],['face','Лицо'],['body','Фигура'],['scene','Студия']].map(([k,v])=>button('page:'+k,v,'',page===k)).join('')}</div>
       <div class="fitPanel"></div>
     </div>`
   const el=(selector)=>root.querySelector(selector)
@@ -165,12 +190,23 @@ export function openFitting(wardrobe, picked, art, localPanel) {
       button(key+':'+n,colours?'<span style="background:'+v+'"></span>':v,'',values[key]===n,
         colours?label+' '+(n+1):'')).join('')}</div></div>`
   function settings() {
+    if(page==='scene')return rowOf('light','Освещение')+rowOf('pose','Поза')+
+      rowOf('motion','Движение')+
+      '<p>Для сравнения цветов выберите студийный свет. На паузе неподвижная модель не расходует заряд на перерисовку.</p>'
     if (page==='face') return '<div class="fitSelect">'+fitFaces.map(([name,props],index)=>
       button('portrait:'+index,name,'',Object.entries(props).every(([k,v])=>values[k]===v))).join('')+'</div>'+
       rowOf('headModel','Модель лица')+rowOf('face','Форма лица')+rowOf('skin','Тон кожи',true)+rowOf('cut','Причёска')+
       rowOf('hair','Цвет волос',true)+rowOf('eyes','Цвет глаз',true)+rowOf('glasses','Очки')
     return rowOf('fit','Посадка комплекта')+rowOf('quality','Качество графики')+
       '<p>«Авто» подбирает разрешение и детализацию при вращении. «По вещам» учитывает силуэт из карточки каждой вещи.</p>'+
+      `<details class="fitAdjust fitCm"><summary>Ввести мерки в сантиметрах</summary>
+      <p>Заполните любые поля. Серые числа показывают примерные мерки текущей модели. Шаговый шов измеряют по внутренней стороне ноги.</p>
+      <div>${Object.keys(measures).map(k=>{
+        const base=measureBase(k,values.height)
+        const cm=k==='height'?values.height:k==='legs'?base+(values.legs-100)*.7:base*values[k]/100
+        return `<label>${measures[k][0]}<input type="number" step="any" min="1" inputmode="decimal"
+          placeholder="${Math.round(cm)}" data-measure="${k}"></label>`
+      }).join('')}</div>${button('measure','Применить мерки')}</details>`+
       Object.entries(fitRanges).map(([k,[title,min,max,,unit]])=>
       `<label class="fitSlider">${title}<output>${values[k]}${unit}</output>
       <input type="range" min="${min}" max="${max}" data-size="${k}" value="${values[k]}"></label>`).join('')+
@@ -364,9 +400,22 @@ export function openFitting(wardrobe, picked, art, localPanel) {
         break
       case 'print': print=!print; break
       case 'example': return
+      case 'measure': {
+        const input={}
+        for(const field of panel.querySelectorAll('[data-measure]')){
+          if(!field.reportValidity())return
+          if(field.value)input[field.dataset.measure]=field.valueAsNumber
+        }
+        if(!Object.keys(input).length)return report('Укажите хотя бы одну мерку')
+        const result=fitMeasures(values,input)
+        values=result.values
+        remember()
+        report(result.limited.length?'Предел модели — '+result.limited.map(k=>measures[k][0].toLowerCase()).join(', '):'Мерки применены')
+        break
+      }
       case 'reset':
         if(page==='body')cuts={}
-        for (const k of page==='face'?['skin','eyes','hair','cut','glasses','face','headModel']:['fit','fastening','quality',...Object.keys(fitRanges)])
+        for (const k of page==='scene'?['light','pose','motion']:page==='face'?['skin','eyes','hair','cut','glasses','face','headModel']:['fit','fastening','quality',...Object.keys(fitRanges)])
           values[k]=fitDefaults[k]
         remember()
         break
@@ -383,7 +432,7 @@ export function openFitting(wardrobe, picked, art, localPanel) {
     redraw()
   }
   root.onkeydown=(e)=>{
-    if (e.target.type==='range') return
+    if (e.target.type==='range'||e.target.type==='number') return
     if (e.key==='ArrowRight'||e.key==='ArrowLeft') {
       e.preventDefault()
       viewer.turn(e.key==='ArrowRight'?15:-15)

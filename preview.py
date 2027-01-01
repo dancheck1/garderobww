@@ -19,7 +19,7 @@ def embedded_font(match):
     return f'url(data:font/woff2;base64,{encoded(match.group(1))})'
 
 css = re.sub(r'url\(([^)]+\.woff2)\)', embedded_font, read('style.css'))
-files = ['ort.js','matte.js','engine.wasm','u2netp.onnx','types.onnx','three.js','ogl.js','cloth.bin',
+files = ['ort.js','matte.js','engine.wasm','u2netp.onnx','types.onnx','three.js','ogl.js','cloth.bin','avatar.bin','groom.bin',
          'score-worker.js','fitcheck.onnx','captions.bin'] + [f'fashion-{n}.bin' for n in range(5)]
 modules = ['''
 async function binary(name){
@@ -29,7 +29,7 @@ async function binary(name){
  return out.buffer
 }
 ''']
-common = ['icons','controls','art','storage','images','traits','model','figure-mesh','face-data','head-data','studio-light',
+common = ['icons','controls','art','storage','images','traits','model','figure-mesh','avatar','face-data','head-data','studio-light',
           'portrait','figure','mirror','fitting']
 full = ['sky','photo','weather','studio','picker','inspector','captions','catalog','samples','patterns','inspiration','vision','recommend','taste','ideas','app']
 for name in common + ([] if fitting else full):
@@ -42,7 +42,7 @@ for name in common + ([] if fitting else full):
     modules.append(code)
 if fitting:
     modules.append(Path('tools/try-on.js').read_text(encoding='utf8'))
-    files = ['ogl.js','cloth.bin']
+    files = ['ogl.js','cloth.bin','avatar.bin','groom.bin']
 script = '\n;\n'.join(modules)
 digest = b64encode(sha256(script.encode()).digest()).decode()
 html = read('index.html').replace("script-src 'self'", f"font-src data:; script-src 'sha256-{digest}'")

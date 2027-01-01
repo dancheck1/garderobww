@@ -1,7 +1,7 @@
 // CPU pattern construction, in centimetres. The finished vertex buffer is shared
 // by the whole outfit. The camera, textures and draw submission belong to OGL.
 const turnCircle = Math.PI*2
-const satFit = x=>Math.max(0,Math.min(1,x))
+export const satFit = x=>Math.max(0,Math.min(1,x))
 export const gaussFit = x=>Math.exp(-x*x)
 const crossFit = (a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
 const unitFit = a=>{const n=Math.hypot(...a)||1;return a.map(v=>v/n)}
@@ -31,7 +31,13 @@ export function figureMesh(person,level=1) {
   function vertex(x,y,z,c,light=1,u=0,v=0,kind=surface,p=0,q=0) {
     const colour=fabricRGB(c)
     const shade=Math.sqrt(Math.max(.01,light))
-    pos.push(x,projectY(y),z)
+    // Deform the assembled outfit together, including seams and accessories.
+    const shoulders=satFit((y-112)/27)*satFit((160-y)/10)
+    const relaxed=person.pose!==1
+    const hip=relaxed?satFit((y-14)/73)*satFit((144-y)/49):0
+    const tilt=relaxed?x*(.038*shoulders-.031*hip):0
+    pos.push(x+2.32*hip-(relaxed?.36*shoulders:0),projectY(y)+2.36*shoulders+tilt,
+      z+(relaxed?.118*x*hip+.83*satFit((y-140)/22):0))
     rgb.push(colour[0]*shade,colour[1]*shade,colour[2]*shade,kind)
     tex.push(u,v,p,q)
     return pos.length/3-1

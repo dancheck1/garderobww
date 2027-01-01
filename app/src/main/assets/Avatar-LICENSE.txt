@@ -1,0 +1,17 @@
+Wardrobe 3.8 - avatar.bin and groom.bin
+Derived from MakeHuman Community graphical assets, CC0 1.0 Universal.
+https://creativecommons.org/publicdomain/zero/1.0/
+https://static.makehumancommunity.org/assets/assetpacks.html
+
+Base mesh and rig, young_caucasian_female and young_caucasian_male skin colour samples,
+short01, short04, afro01, bob02, ponytail01 and long01 by MakeHuman contributors.
+Crude T-shirt male by Elvaerwyn, male polo shirt by namuhekam,
+fisherman sweater and wool pants by Margaret Toigo.
+
+Source data and component licences
+https://github.com/lolgg313/Heaven3D/blob/14bc4c5084beaecfbfef8efc1218c875c00028a1/packages/mh_characters/ASSETS_LICENSE.md
+https://github.com/lolgg313/Heaven3D/tree/14bc4c5084beaecfbfef8efc1218c875c00028a1/packages/mh_characters/assets
+
+Adaptations include posing, cropping, mesh simplification, neckline adjustment,
+baked occlusion, per-vertex pigmentation and downsampled hair maps.
+Only derived asset data is shipped. No software from that repository is bundled.
